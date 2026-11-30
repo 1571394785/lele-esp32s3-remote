@@ -303,6 +303,7 @@ static void fill_view(mode_view_t *view)
             view->blink_selected = !ble_hid_is_connected();
             view->active_device = ble_hid_get_selected_device_slot();
             view->item_count = BLE_HID_DEVICE_SLOT_COUNT;
+            view->show_scrollbar = view->item_count > 3;
             for (uint8_t i = 0; i < BLE_HID_DEVICE_SLOT_COUNT; ++i) {
                 device_names_get(i, s_device_labels[i], sizeof(s_device_labels[i]));
                 view->items[i] = s_device_labels[i];

@@ -1,6 +1,6 @@
 # 乐乐牌 ESP32-S3 蓝牙遥控器
 
-支持三设备切换的 BLE HID 遥控器，集成体感鼠标、键盘/媒体控制、OLED 中文菜单和 Wi-Fi 自定义设置。
+支持六设备切换的 BLE HID 遥控器，集成体感鼠标、键盘/媒体控制、OLED 中文菜单和 Wi-Fi 自定义设置。
 硬件开源地址 (https://oshwhub.com/lele_quan/project_kjcpqiwm?jspm=hub.zy.zp.gc1___hub.ex.zp&jlc_vid=RwUMAwUFEQIMVwUHEllWUQICE1EIBVxRQwBcBF1eEVMxVlNfRVhWV11SQVhfVjtWKAkaExQVTU5BCBcOAAkbBUoFGAw%3D)
 ## 网页烧录
 
@@ -21,9 +21,10 @@
 
 ## 自动编译与发行
 
-推送到 `main` 后，GitHub Actions 会使用 ESP-IDF v5.4.1 编译并运行回归测试，成功后自动创建 GitHub Release。
+推送到 `main` 或 `hide-douyin-ios-android-modes` 后，GitHub Actions 会使用 ESP-IDF v5.4.1 编译并运行回归测试，成功后自动创建 GitHub Release。
 发行编号格式为 `build-运行编号-重试次数-提交短哈希`，每次推送独立保留。构建失败时不会发布。
 PR 只做构建、测试和产物打包；也可以在 Actions 页手动运行。主分支成功发版后会自动部署网页与本次新固件到 GitHub Pages。
+`hide-douyin-ios-android-modes` 的 Release 标注分支名称，保留 `main` 的 Latest 标记和网页烧录默认固件。
 
 [构建记录](https://github.com/1571394785/lele-esp32s3-remote/actions/workflows/firmware-release.yml) · [下载最新发行版](https://github.com/1571394785/lele-esp32s3-remote/releases/latest)
 
@@ -39,7 +40,7 @@ PR 只做构建、测试和产物打包；也可以在 Actions 页手动运行�
 
 ## 功能
 
-- 三个独立蓝牙设备位置，选择后仅回连对应主机。
+- 六个独立蓝牙设备位置，选择后仅回连对应主机。
 - 中文设备名称可通过网页修改，保存到 NVS，断电保留。
 - 设备页显示当前名称，当前设备反色；连接未完成时闪烁、连接成功后常亮。
 - 超宽标题和名称逐像素滚动；独立5毫秒按键扫描与10毫秒消抖。
@@ -75,10 +76,10 @@ idf.py -p COM3 flash monitor
 ## 配对与设置
 
 1. 在设备选择页选定一个位置，再进入“设置 → 配对模式”。
-2. 在电脑或手机中搜索“乐乐牌遥控器”完成配对；另外两个位置按同样方法设置。
+2. 在电脑或手机中搜索“乐乐牌遥控器”完成配对；其余位置按同样方法设置。
 3. 如果是在系统中删除后重新配对，应同时在遥控器进入配对模式。首次配对时可临时关闭其他已配对设备蓝牙，避免它们抢先连接。
 4. 新密钥配对允许将同一主机移到当前位置；旧位置的名称仍由用户自行修改。普通回连继续使用白名单。
-5. 遥控器设置中打开 Wi-Fi，连接“自定义设置”热点并访问 http://192.168.4.1 ，可修改三设备名称、快捷键和网络动作等设置。
+5. 遥控器设置中打开 Wi-Fi，连接“自定义设置”热点并访问 http://192.168.4.1 ，可修改六个设备名称、快捷键和网络动作等设置。
 
 新配对会重新接收本次主机的 HID 订阅和滚轮协商；普通回连恢复本主机已保存的状态。
 拒绝异常旧绑定后暂停广播，用户可重新选择位置或进入配对模式重试。
@@ -91,7 +92,7 @@ idf.py -p COM3 flash monitor
 python tests/run_air_mouse_frame.py
 ```
 
-测试覆盖坐标变换、滚轮累计、HID 描述符、每主机状态、三设备配对、旧绑定迁移、拒绝后停止重连、名称持久化、OLED 逐像素滚动、按键队列及 BMI220 初始化等待。
+测试覆盖坐标变换、滚轮累计、HID 描述符、每主机状态、六设备配对、旧绑定迁移、拒绝后停止重连、名称持久化、OLED 逐像素滚动、按键队列及 BMI220 初始化等待。
 测试自动清理临时编译文件；硬件体验仍需实测。
 
 ## 目录

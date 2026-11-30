@@ -2,9 +2,9 @@ name: Build and release firmware
 
 on:
   push:
-    branches: [main]
+    branches: [main, hide-douyin-ios-android-modes]
   pull_request:
-    branches: [main]
+    branches: [main, hide-douyin-ios-android-modes]
   workflow_dispatch:
 
 permissions:
@@ -66,7 +66,10 @@ jobs:
 
   publish:
     needs: [build, web-tests]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/hide-douyin-ios-android-modes')
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:

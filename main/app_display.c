@@ -203,6 +203,7 @@ static esp_err_t draw_menu_list(const mode_view_t *view, uint32_t now_ms)
         }
     }
 
+    int end_col = view->show_scrollbar ? OLED_WIDTH - 4 : OLED_WIDTH;
     for (uint8_t i = 0; i < visible && start + i < view->item_count; i++) {
         uint8_t idx = start + i;
         const char *label = view->items[idx];
@@ -217,7 +218,7 @@ static esp_err_t draw_menu_list(const mode_view_t *view, uint32_t now_ms)
             }
         }
         if (view->show_devices) {
-            ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(base_page + i * 2, 16, OLED_WIDTH - 16, label, s_device_scroll_step),
+            ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(base_page + i * 2, 16, end_col - 16, label, s_device_scroll_step),
                                 TAG, "draw device name pixels");
         } else {
             ESP_RETURN_ON_ERROR(ssd1306_draw_text16(base_page + i * 2, 0, label), TAG, "draw menu item");
@@ -231,12 +232,13 @@ static esp_err_t draw_menu_list(const mode_view_t *view, uint32_t now_ms)
     }
 
     bool highlight_visible = !view->show_devices || !view->blink_selected || (now_ms / 500) % 2 == 0;
-    if (view->item_count > 0 && highlight_visible) {
-        uint8_t sel_pos = (view->show_devices ? view->active_device : view->selected) - start;
-        int invert_end_col = view->show_scrollbar ? OLED_WIDTH - 4 : OLED_WIDTH;
+    uint8_t highlighted = view->show_devices ? view->active_device : view->selected;
+    if (highlight_visible && highlighted >= start &&
+        highlighted < start + visible && highlighted < view->item_count) {
+        uint8_t sel_pos = highlighted - start;
         ESP_RETURN_ON_ERROR(ssd1306_invert_area(base_page + sel_pos * 2,
                                                 base_page + 2 + sel_pos * 2,
-                                                0, invert_end_col),
+                                                0, end_col),
                             TAG, "invert menu item");
     }
 

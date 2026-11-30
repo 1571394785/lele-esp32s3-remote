@@ -7,8 +7,22 @@
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static char s_names[DEVICE_NAME_COUNT][DEVICE_NAME_BYTES + 1];
-static const char *const DEFAULT_NAMES[] = {"设备1", "设备2", "设备3"};
-typedef struct { uint32_t version; char names[DEVICE_NAME_COUNT][DEVICE_NAME_BYTES + 1]; } names_record_t;
+enum { LEGACY_DEVICE_NAME_COUNT = 3 };
+
+typedef struct {
+    uint32_t version;
+    char names[LEGACY_DEVICE_NAME_COUNT][DEVICE_NAME_BYTES + 1];
+} legacy_names_record_t;
+
+typedef struct {
+    uint32_t version;
+    char names[DEVICE_NAME_COUNT][DEVICE_NAME_BYTES + 1];
+} names_record_t;
+
+static void default_name(uint8_t slot, char out[DEVICE_NAME_BYTES + 1])
+{
+    snprintf(out, DEVICE_NAME_BYTES + 1, "设备%u", (unsigned)slot + 1);
+}
 
 // Validate UTF-8 without accepting overlong encodings, surrogates or controls.
 static unsigned char_size(const unsigned char *p, size_t remaining)
@@ -37,24 +51,37 @@ static bool normalize(const char *in, char *out, uint8_t slot)
         if (!n || ++count > DEVICE_NAME_CHARS) return false;
         i += n;
     }
-    if (!length) { snprintf(out, DEVICE_NAME_BYTES + 1, "%s", DEFAULT_NAMES[slot]); return true; }
+    if (!length) { default_name(slot, out); return true; }
     memcpy(out, in, length); out[length] = 0;
     return true;
 }
 
 esp_err_t device_names_init(void)
 {
-    for (unsigned i = 0; i < DEVICE_NAME_COUNT; ++i) snprintf(s_names[i], sizeof(s_names[i]), "%s", DEFAULT_NAMES[i]);
+    for (uint8_t i = 0; i < DEVICE_NAME_COUNT; ++i) default_name(i, s_names[i]);
     nvs_handle_t handle;
     esp_err_t ret = nvs_open("devnames", NVS_READONLY, &handle);
     if (ret == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
     if (ret != ESP_OK) return ret;
-    names_record_t record = {0}, validated = {0}; size_t size = sizeof(record);
-    ret = nvs_get_blob(handle, "names", &record, &size); nvs_close(handle);
-    if (ret != ESP_OK || size != sizeof(record) || record.version != 1) return ESP_OK;
-    for (uint8_t i = 0; i < DEVICE_NAME_COUNT; ++i)
-        if (!normalize(record.names[i], validated.names[i], i)) return ESP_OK;
-    memcpy(s_names, validated.names, sizeof(s_names));
+    names_record_t record = {0};
+    size_t size = sizeof(record);
+    ret = nvs_get_blob(handle, "names", &record, &size);
+    nvs_close(handle);
+    if (ret != ESP_OK) return ESP_OK;
+
+    uint8_t count;
+    if (record.version == 1 && size == sizeof(legacy_names_record_t)) {
+        count = LEGACY_DEVICE_NAME_COUNT;
+    } else if (record.version == 2 && size == sizeof(record)) {
+        count = DEVICE_NAME_COUNT;
+    } else {
+        return ESP_OK;
+    }
+
+    char validated[DEVICE_NAME_COUNT][DEVICE_NAME_BYTES + 1];
+    for (uint8_t i = 0; i < count; ++i)
+        if (!normalize(record.names[i], validated[i], i)) return ESP_OK;
+    memcpy(s_names, validated, count * sizeof(validated[0]));
     return ESP_OK;
 }
 
@@ -69,7 +96,7 @@ void device_names_get(uint8_t slot, char *out, size_t size)
 esp_err_t device_names_save(const char names[DEVICE_NAME_COUNT][DEVICE_NAME_BYTES + 1])
 {
     if (!names) return ESP_ERR_INVALID_ARG;
-    names_record_t record = {.version = 1};
+    names_record_t record = {.version = 2};
     for (uint8_t i = 0; i < DEVICE_NAME_COUNT; ++i)
         if (!normalize(names[i], record.names[i], i)) return ESP_ERR_INVALID_ARG;
     nvs_handle_t handle;

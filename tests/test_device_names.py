@@ -73,11 +73,15 @@ static int ssd1306_invert_area(int a,int b,int c,int d){(void)b;(void)c;(void)d;
 tests=r'''
 static void expect(unsigned slot,const char*value){char out[49];device_names_get(slot,out,sizeof(out));assert(!strcmp(out,value));}
 int main(void){
- assert(!device_names_init());expect(0,"设备1");expect(2,"设备3");
- char names[3][49]={" iPhone ","办公电脑","客厅电脑"};
+ assert(!device_names_init());expect(0,"设备1");expect(2,"设备3");expect(5,"设备6");
+ const struct { uint32_t version; char names[3][49]; } legacy = {1, {"旧手机","旧电脑","旧平板"}};
+ memcpy(saved,&legacy,sizeof(legacy));saved_len=sizeof(legacy);
+ assert(!device_names_init());expect(0,"旧手机");expect(1,"旧电脑");expect(2,"旧平板");
+ expect(3,"设备4");expect(4,"设备5");expect(5,"设备6");
+ char names[DEVICE_NAME_COUNT][DEVICE_NAME_BYTES+1]={" iPhone ","办公电脑","客厅电脑"};
  assert(!device_names_save(names));expect(0,"iPhone");
  memset(s_names,0,sizeof(s_names));assert(!device_names_init());expect(1,"办公电脑");
- // Invalid batch or a failed write must retain all three old names.
+ // Invalid batch or a failed write must retain all saved names.
  strcpy(names[1],"bad\nname");assert(device_names_save(names)==ESP_ERR_INVALID_ARG);expect(0,"iPhone");
  strcpy(names[1],"新电脑");fail_commit=true;assert(device_names_save(names)!=0);expect(1,"办公电脑");
  fail_commit=false;assert(!device_names_init());expect(1,"办公电脑");
@@ -86,15 +90,20 @@ int main(void){
  strcpy(names[1],"\xc0\xaf");assert(device_names_save(names)==ESP_ERR_INVALID_ARG);
  strcpy(names[1],"中文中文中文中文中文中文中文中文");assert(!device_names_save(names));
  // URL encoding, all-name save, HTML attribute escaping, and POST validation.
- httpd_req_t req={"device1=iPhone&device2=%E5%8A%9E%E5%85%AC%E7%94%B5%E8%84%91&device3=Alice%27s+PC",0};
- assert(!save_devices_post_handler(&req)&&req.status==303);expect(1,"办公电脑");expect(2,"Alice's PC");
+ httpd_req_t req={"device1=iPhone&device2=%E5%8A%9E%E5%85%AC%E7%94%B5%E8%84%91&device3=Alice%27s+PC&device4=Tablet&device5=&device6=Laptop",0};
+ assert(!save_devices_post_handler(&req)&&req.status==303);expect(1,"办公电脑");expect(2,"Alice's PC");expect(3,"Tablet");expect(4,"设备5");expect(5,"Laptop");
  char escaped[100];html_attr_escape(escaped,sizeof(escaped),"'\"<>&");assert(!strcmp(escaped,"&#39;&quot;&lt;&gt;&amp;"));
  req=(httpd_req_t){"device1=bad&device2=ok",0};save_devices_post_handler(&req);assert(req.status==400);expect(0,"iPhone");
- req=(httpd_req_t){"device1=12345678901234567&device2=ok&device3=ok",0};save_devices_post_handler(&req);assert(req.status==400);expect(0,"iPhone");
- req=(httpd_req_t){"device1=%E5%8A%9E%E5%85%AC&device2=ok&device3=ok",0};fail_commit=true;save_devices_post_handler(&req);fail_commit=false;assert(req.status==500);expect(0,"iPhone");
- memset(s_names,0,sizeof(s_names));assert(!device_names_init());expect(2,"Alice's PC");
+ req=(httpd_req_t){"device1=12345678901234567&device2=ok&device3=ok&device4=ok&device5=ok&device6=ok",0};save_devices_post_handler(&req);assert(req.status==400);expect(0,"iPhone");
+ req=(httpd_req_t){"device1=%E5%8A%9E%E5%85%AC&device2=ok&device3=ok&device4=ok&device5=ok&device6=ok",0};fail_commit=true;save_devices_post_handler(&req);fail_commit=false;assert(req.status==500);expect(0,"iPhone");
+ memset(s_names,0,sizeof(s_names));assert(!device_names_init());expect(2,"Alice's PC");expect(3,"Tablet");expect(4,"设备5");expect(5,"Laptop");
  assert(!root_get_handler(&req));
  assert(strstr(page_html,"action='/save_devices'")&&strstr(page_html,"name='device1'")&&strstr(page_html,"name='device3'"));
+ for(unsigned i=1;i<=6;++i){
+  char field[20];snprintf(field,sizeof(field),"name='device%u'",i);
+  assert(strstr(page_html,field));
+ }
+ assert(!strstr(page_html,"name='device7'"));
  assert(strstr(page_html,"value='Alice&#39;s PC'"));
  unsigned forms=0;bool in_form=false;
  for(char*p=page_html;*p;++p){if(!strncmp(p,"<form ",6)){assert(!in_form);in_form=true;++forms;}if(!strncmp(p,"</form>",7)){assert(in_form);in_form=false;}}
@@ -107,7 +116,15 @@ int main(void){
  assert(!draw_menu_list(&view,1000));assert(invert_page==4);
  view.blink_selected=false;invert_page=-1;
  assert(!draw_menu_list(&view,1500));assert(invert_page==4);
- assert(!device_names_reset());assert(!device_names_init());expect(0,"设备1");expect(1,"设备2");
+ view.item_count=6;view.show_scrollbar=true;
+ view.items[3]="设备4";view.items[4]="设备5";view.items[5]="设备6";
+ view.selected=5;view.active_device=0;invert_page=-1;arrow_page=-1;
+ assert(!draw_menu_list(&view,0));assert(invert_page==-1&&arrow_page==6);
+ view.active_device=5;
+ assert(!draw_menu_list(&view,0));assert(invert_page==6&&arrow_page==6);
+ view.selected=0;invert_page=-1;
+ assert(!draw_menu_list(&view,0));assert(invert_page==-1&&arrow_page==2);
+ assert(!device_names_reset());assert(!device_names_init());expect(0,"设备1");expect(1,"设备2");expect(5,"设备6");
  puts("PASS: names survive cold boot, UTF-8/limits, atomic batch save, NVS failures, form decoding/errors, HTML escaping, marquee and active-row inversion");
 }
 '''
