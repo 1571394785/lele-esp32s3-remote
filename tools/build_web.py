@@ -6,6 +6,20 @@ from pathlib import Path
 import shutil
 
 
+def copy_web_assets(root, output, commit):
+    if output.resolve() in (root.resolve(), (root / "web").resolve()):
+        raise ValueError("Output must not overwrite source")
+    shutil.copytree(root / "web", output, dirs_exist_ok=True)
+    # Pages caches static files for ten minutes. A fresh HTML document must
+    # always load scripts/styles from the same build, even after an update.
+    index = output / "index.html"
+    html = index.read_text(encoding="utf-8")
+    for asset in ("app.mjs", "style.css"):
+        html = html.replace(f'./{asset}"', f'./{asset}?v={commit}"')
+    index.write_text(html, encoding="utf-8")
+    (output / ".nojekyll").touch()
+
+
 def build_site(root, build, output, info_path):
     info = json.loads(info_path.read_text())
     if info["target"] != "esp32s3":
@@ -15,8 +29,6 @@ def build_site(root, build, output, info_path):
                 "0x10000": args["app"]["file"]}
     if args["flash_files"] != expected:
         raise ValueError("Unexpected flash layout; refusing to publish extra partitions")
-    if output.resolve() in (root.resolve(), (root / "web").resolve()):
-        raise ValueError("Output must not overwrite source")
     parts = []
     binaries = []
     for address, relative in expected.items():
@@ -30,15 +42,7 @@ def build_site(root, build, output, info_path):
         parts.append({"name": Path(relative).name, "path": relative, "offset": int(address, 16),
                       "size": len(data), "sha256": digest})
         binaries.append((relative, data))
-    shutil.copytree(root / "web", output, dirs_exist_ok=True)
-    # Pages caches static files for ten minutes. A fresh HTML document must
-    # always load scripts/styles from the same build, even after an update.
-    index = output / "index.html"
-    html = index.read_text(encoding="utf-8")
-    for asset in ("app.mjs", "style.css"):
-        html = html.replace(f'./{asset}"', f'./{asset}?v={info["commit"]}"')
-    index.write_text(html, encoding="utf-8")
-    (output / ".nojekyll").touch()
+    copy_web_assets(root, output, info["commit"])
     for relative, data in binaries:
         target = output / "firmware" / relative
         target.parent.mkdir(parents=True, exist_ok=True)

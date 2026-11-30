@@ -23,7 +23,7 @@
 
 推送到 `main` 后，GitHub Actions 会使用 ESP-IDF v5.4.1 编译并运行回归测试，成功后自动创建 GitHub Release。
 发行编号格式为 `build-运行编号-重试次数-提交短哈希`，每次推送独立保留。构建失败时不会发布。
-PR 只做构建、测试和产物打包；也可以在 Actions 页手动运行。主分支成功发版后会自动部署网页与本次新固件到 GitHub Pages。
+PR 只做构建、测试和产物打包；也可以在 Actions 页手动运行。固件发布后会刷新 GitHub Pages 上的发行版列表，默认选择主分支的 Latest 固件。
 
 [构建记录](https://github.com/1571394785/lele-esp32s3-remote/actions/workflows/firmware-release.yml) · [下载最新发行版](https://github.com/1571394785/lele-esp32s3-remote/releases/latest)
 

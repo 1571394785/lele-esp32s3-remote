@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import re
+import shutil
 import urllib.request
 import zipfile
 
@@ -64,6 +65,17 @@ def import_release(site, release, archive_bytes):
             "manifest": "releases/" + tag + "/manifest.json"}
 
 
+def mirror_release(site, release, get):
+    tag = release["tag_name"]
+    assets = release["assets"]
+    asset = next((a for a in assets if a["name"].endswith("-firmware.zip")), None)
+    if asset is None:
+        asset = next((a for a in assets if a["name"] == f"lele-esp32s3-remote-{tag}.zip"), None)
+    if asset is None:
+        raise ValueError("Published release has no firmware package: " + tag)
+    return import_release(site, release, get(asset["browser_download_url"]))
+
+
 def build_catalog(site, get=download):
     current = json.loads((site / "firmware/manifest.json").read_text(encoding="utf-8"))
     entries = [{"version": current["version"], "name": current["version"], "manifest": "manifest.json"}]
@@ -73,14 +85,7 @@ def build_catalog(site, get=download):
         for release in releases:
             if release["draft"] or release["tag_name"] == current["version"]:
                 continue
-            tag = release["tag_name"]
-            assets = release["assets"]
-            asset = next((a for a in assets if a["name"].endswith("-firmware.zip")), None)
-            if asset is None:
-                asset = next((a for a in assets if a["name"] == f"lele-esp32s3-remote-{tag}.zip"), None)
-            if asset is None:
-                raise ValueError("Published release has no firmware package: " + tag)
-            entries.append(import_release(site, release, get(asset["browser_download_url"])))
+            entries.append(mirror_release(site, release, get))
         if len(releases) < 100:
             break
         page += 1
@@ -88,7 +93,29 @@ def build_catalog(site, get=download):
     return entries
 
 
+def build_published_site(root, site, get=download):
+    from build_web import copy_web_assets
+
+    if site.resolve() in (root.resolve(), (root / "web").resolve()):
+        raise ValueError("Output must not overwrite source")
+    release = json.loads(get(API + "/latest"))
+    entry = mirror_release(site, release, get)
+    manifest_path = site / "firmware" / entry["manifest"]
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    copy_web_assets(root, site, manifest["commit"])
+    for part in manifest["parts"]:
+        target = site / "firmware" / part["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(manifest_path.parent / part["path"], target)
+    shutil.copyfile(manifest_path, site / "firmware/manifest.json")
+    return build_catalog(site, get)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site", type=Path, default=Path("site"))
-    print(json.dumps(build_catalog(parser.parse_args().site), ensure_ascii=False, indent=2))
+    parser.add_argument("--published-site", action="store_true")
+    options = parser.parse_args()
+    entries = (build_published_site(Path.cwd(), options.site) if options.published_site
+               else build_catalog(options.site))
+    print(json.dumps(entries, ensure_ascii=False, indent=2))
