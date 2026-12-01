@@ -29,6 +29,7 @@ typedef struct {
 esp_err_t web_control_start(void);
 esp_err_t web_control_stop(void);
 bool web_control_is_running(void);
+unsigned web_control_ota_pin(void);
 esp_err_t web_control_start_custom_http(button_key_t key);
 void web_control_get_custom_http_status(custom_http_status_t *status);
 

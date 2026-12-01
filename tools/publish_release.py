@@ -32,11 +32,13 @@ def verify_assets(directory, version, commit):
 def publish(directory, version):
     repository = os.environ["GITHUB_REPOSITORY"]
     commit = os.environ["GITHUB_SHA"]
-    branch = os.environ["GITHUB_REF_NAME"]
+    ref_name = os.environ["GITHUB_REF_NAME"]
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repository) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid workflow repository/commit")
-    if not re.fullmatch(r"build-[0-9]+-[0-9]+-[0-9a-f]{7}", version):
-        raise ValueError("Invalid automatic release version")
+    stable = (os.environ.get("GITHUB_REF_TYPE") == "tag" and ref_name == version
+              and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version) is not None)
+    if not stable and not re.fullmatch(r"build-[0-9]+-[0-9]+-[0-9a-f]{7}", version):
+        raise ValueError("Invalid release version or tag")
     files = verify_assets(directory, version, commit)
     headers = {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
                "Accept": "application/vnd.github+json", "User-Agent": "lele-remote-ci",
@@ -52,11 +54,11 @@ def publish(directory, version):
             return json.loads(body) if body else None
 
     base = "https://api.github.com/repos/" + repository
-    release_name = f"自动编译 {version}" if branch == "main" else f"自动编译 {version} ({branch})"
+    release_name = version if stable else f"自动编译 {version}"
     release = request(base + "/releases", "POST", {
         "tag_name": version, "target_commitish": commit,
         "name": release_name, "draft": True, "prerelease": False,
-        "body": f"源分支：{branch}\n源提交：{commit}\n\nESP32-S3 / ESP-IDF v5.4.1。编译与回归测试已通过，"
+        "body": f"来源：{ref_name}\n源提交：{commit}\n\nESP32-S3 / ESP-IDF v5.4.1。编译与回归测试已通过，"
                 "不代表已完成实机验证。\n\nfirmware.zip 为可直接烧录的固件包；"
                 "source-and-firmware.zip 为源码与本次新编译固件整包。"
                 "包内附烧录说明、构建信息和 SHA-256 校验；不包含 NVS 或设备配置备份。"})
@@ -69,7 +71,7 @@ def publish(directory, version):
         if asset.get("digest") and asset["digest"] != "sha256:" + hashlib.sha256(data).hexdigest():
             raise RuntimeError(f"Remote checksum mismatch: {path.name}")
     # An older parallel build must not displace the current main commit as Latest.
-    is_latest = branch == "main" and request(base + "/commits/main")["sha"] == commit
+    is_latest = (stable or ref_name == "main") and request(base + "/commits/main")["sha"] == commit
     published = request(base + "/releases/" + str(release["id"]), "PATCH",
                         {"draft": False, "make_latest": "true" if is_latest else "false"})
     print(published["html_url"])

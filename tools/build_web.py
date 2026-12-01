@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import shutil
 
+from package_release import release_flash_files, validate_flash_part
+
 
 def copy_web_assets(root, output, commit):
     if output.resolve() in (root.resolve(), (root / "web").resolve()):
@@ -25,10 +27,7 @@ def build_site(root, build, output, info_path):
     if info["target"] != "esp32s3":
         raise ValueError("Web installer only supports this ESP32-S3 project")
     args = json.loads((build / "flasher_args.json").read_text())
-    expected = {"0x0": "bootloader/bootloader.bin", "0x8000": "partition_table/partition-table.bin",
-                "0x10000": args["app"]["file"]}
-    if args["flash_files"] != expected:
-        raise ValueError("Unexpected flash layout; refusing to publish extra partitions")
+    expected = release_flash_files(args, args["app"]["file"])
     parts = []
     binaries = []
     for address, relative in expected.items():
@@ -36,6 +35,7 @@ def build_site(root, build, output, info_path):
         if not path.is_relative_to(build.resolve()):
             raise ValueError("Build file escapes its directory")
         data = path.read_bytes()
+        validate_flash_part(address, data)
         digest = hashlib.sha256(data).hexdigest()
         if digest != info["firmware_sha256"][relative]:
             raise ValueError("Site firmware does not match the verified release build")

@@ -120,6 +120,8 @@ int main(void){
  assert(mode_manager_get_visible_modes()==((1<<1)|(1<<6)));
  assert(!root_get_handler(&req));
  assert(!strstr(page_html,"autofocus"));
+ assert(strstr(page_html,"id='nav_update'")&&strstr(page_html,"id='ota_pin'"));
+ assert(strstr(page_html,"/ota/upload")&&strstr(page_html,"/ota/server")&&strstr(page_html,"X-OTA-PIN"));
  assert(strstr(page_html,"<input readonly data-editable type='text' name='wifi_pass'"));
  assert(strstr(page_html,"<input readonly data-editable name='device1'"));
  assert(strstr(page_html,"<textarea readonly data-editable name='url_"));

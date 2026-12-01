@@ -1,19 +1,30 @@
+export const OTA_RESET_ADDRESS = 0x610000;
+const OTA_RESET_SIZE = 0x2000;
+
 export function validateManifest(manifest, baseUrl) {
-  if (manifest.chipFamily !== "ESP32-S3" || !Array.isArray(manifest.parts) || manifest.parts.length !== 3) {
+  if (manifest.chipFamily !== "ESP32-S3" || !Array.isArray(manifest.parts) || ![3, 4].includes(manifest.parts.length)) {
     throw new Error("本站固件信息不完整，请刷新页面后重试。");
   }
   const limits = new Map([[0, 0x8000], [0x8000, 0x1000], [0x10000, 0x300000]]);
+  if (manifest.parts.length === 4) limits.set(OTA_RESET_ADDRESS, OTA_RESET_SIZE);
   const seen = new Set();
   for (const part of manifest.parts) {
     const url = new URL(part.path, baseUrl);
     if (!limits.has(part.offset) || seen.has(part.offset) || !Number.isInteger(part.size) ||
-        part.size <= 0 || part.size > limits.get(part.offset) || !/^[a-f0-9]{64}$/.test(part.sha256) ||
+        part.size <= 0 || part.size > limits.get(part.offset) ||
+        (part.offset === OTA_RESET_ADDRESS && part.size !== OTA_RESET_SIZE) || !/^[a-f0-9]{64}$/.test(part.sha256) ||
         url.origin !== new URL(baseUrl).origin || !url.pathname.startsWith(new URL("./", baseUrl).pathname)) {
       throw new Error("固件分区或校验信息不正确，已停止操作。");
     }
     seen.add(part.offset);
   }
   return manifest;
+}
+
+export function checkOtaResetImage(bytes) {
+  if (bytes.length !== OTA_RESET_SIZE || bytes.some(byte => byte !== 0xff)) {
+    throw new Error("OTA 启动信息重置文件无效。");
+  }
 }
 
 export function checkApplicationImage(bytes) {

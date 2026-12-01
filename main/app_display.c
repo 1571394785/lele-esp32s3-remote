@@ -1,3 +1,4 @@
+#include "web_control.h"
 #include "device_names.h"
 #include "app_display.h"
 
@@ -310,6 +311,9 @@ static esp_err_t draw_menu_view(const mode_view_t *view, const char *addr,
         ESP_RETURN_ON_ERROR(ssd1306_draw_text16(2, 0, "AP 自定义设置"), TAG, "draw web ap");
         ESP_RETURN_ON_ERROR(ssd1306_draw_text(3, 0, ""), TAG, "draw web spacer");
         ESP_RETURN_ON_ERROR(ssd1306_draw_text(4, 0, "URL 192.168.4.1"), TAG, "draw web url");
+        char ota_pin[24];
+        snprintf(ota_pin, sizeof(ota_pin), "OTA PIN %06u", web_control_ota_pin());
+        ESP_RETURN_ON_ERROR(ssd1306_draw_text(5, 0, ota_pin), TAG, "draw OTA PIN");
         ESP_RETURN_ON_ERROR(ssd1306_draw_text(6, 0, "F2 Exit"), TAG, "draw web exit");
     } else if (view->show_about) {
         static bool qr[QR_V2_SIZE][QR_V2_SIZE];

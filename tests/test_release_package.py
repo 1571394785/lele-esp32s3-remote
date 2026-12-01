@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -17,6 +18,7 @@ def load(name):
     return module
 
 
+sys.path.insert(0, str(ROOT / "tools"))
 packager = load("package_release")
 publisher = load("publish_release")
 web_builder = load("build_web")
@@ -82,6 +84,18 @@ class ReleaseTests(unittest.TestCase):
         self.package()
         with self.assertRaisesRegex(ValueError, "does not match"):
             publisher.verify_assets(self.dist, self.version, "b" * 40)
+
+    def test_ota_selection_reset_is_packaged_and_checked(self):
+        address = "0x610000"
+        filename = "ota_data_initial.bin"
+        self.args["flash_files"][address] = filename
+        (self.build / "flasher_args.json").write_text(json.dumps(self.args))
+        (self.build / filename).write_bytes(b"\xff" * 0x2000)
+        info = self.package()
+        self.assertIn(filename, info["firmware_sha256"])
+        (self.build / filename).write_bytes(b"\x00" * 0x2000)
+        with self.assertRaises(ValueError):
+            self.package()
 
     def test_extra_flash_partition_is_rejected(self):
         self.args["flash_files"]["0x9000"] = "nvs.bin"

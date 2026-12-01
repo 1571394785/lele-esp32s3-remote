@@ -17,6 +17,7 @@ typedef struct {
     int32_t air_y_accum;
     air_mouse_frame_t air_frame;
     air_mouse_scroll_t air_scroll;
+    air_mouse_scroll_tilt_t air_scroll_tilt;
     bool air_scroll_mode;
     bool active;
     bool suppress_until_release;

@@ -19,6 +19,7 @@
 #include "ssd1306.h"
 #include "temperature_alert.h"
 #include "web_control.h"
+#include "firmware_update.h"
 
 static const char *TAG = "app";
 
@@ -118,6 +119,7 @@ void app_main(void)
     ESP_ERROR_CHECK(app_display_render_view(&view, false, NULL, 0, NULL, NULL));
     gesture_inference_start();
 
+    firmware_update_confirm_boot();
     ESP_LOGI(TAG, "Mode manager ready");
 
     bool prev_connected = false;

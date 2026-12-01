@@ -24,6 +24,29 @@ def safe_file(directory, name):
     return path.read_bytes()
 
 
+OTA_DATA_ADDRESS = "0x610000"
+OTA_DATA_FILE = "ota_data_initial.bin"
+FLASH_LIMITS = {"0x0": 0x8000, "0x8000": 0x1000, "0x10000": 0x300000,
+                OTA_DATA_ADDRESS: 0x2000}
+
+
+def release_flash_files(args, app):
+    expected = {"0x0": "bootloader/bootloader.bin",
+                "0x8000": "partition_table/partition-table.bin", "0x10000": app}
+    if OTA_DATA_ADDRESS in args["flash_files"]:
+        expected[OTA_DATA_ADDRESS] = OTA_DATA_FILE
+    if args["flash_files"] != expected:
+        raise ValueError("Unexpected flash layout")
+    return expected
+
+
+def validate_flash_part(address, data):
+    if not 0 < len(data) <= FLASH_LIMITS[address]:
+        raise ValueError("Firmware exceeds partition")
+    if address == OTA_DATA_ADDRESS and data != b"\xff" * FLASH_LIMITS[address]:
+        raise ValueError("Invalid OTA selection reset image")
+
+
 def package(root, build, output, version, commit):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", version):
         raise ValueError("Invalid release version")
@@ -34,11 +57,10 @@ def package(root, build, output, version, commit):
         raise ValueError("Expected an ESP32-S3 build")
     args = json.loads((build / "flasher_args.json").read_text())
     app = args["app"]["file"]
-    expected = {"0x0": "bootloader/bootloader.bin",
-                "0x8000": "partition_table/partition-table.bin", "0x10000": app}
-    if args["flash_files"] != expected:
-        raise ValueError("Unexpected flash layout; refusing to package additional partitions")
+    expected = release_flash_files(args, app)
     firmware = {name: safe_file(build, name) for name in expected.values()}
+    for address, name in expected.items():
+        validate_flash_part(address, firmware[name])
     firmware["flash_args"] = safe_file(build, "flash_args")
     firmware["flasher_args.json"] = safe_file(build, "flasher_args.json")
     info = {"version": version, "commit": commit, "target": "esp32s3",

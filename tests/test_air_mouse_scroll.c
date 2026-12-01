@@ -1,10 +1,47 @@
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 
 #include "air_mouse_scroll.h"
 
+static int32_t tilt_rate_at(air_mouse_scroll_tilt_t *tilt, float degrees)
+{
+    float angle = degrees * 0.01745329252f;
+    float gravity[] = {0.6f, -0.8f * sinf(angle), 0.8f * cosf(angle)};
+    return air_mouse_scroll_tilt_rate(tilt, gravity);
+}
+
+static void test_held_tilt(void)
+{
+    air_mouse_scroll_tilt_t tilt = {0};
+    air_mouse_scroll_t scroll = {0};
+    assert(tilt_rate_at(&tilt, 15.0f) == 0); // Button pressed in a tilted grip.
+    assert(tilt_rate_at(&tilt, 22.0f) == 0); // Near neutral.
+    int32_t mild = tilt_rate_at(&tilt, 30.0f);
+    int32_t steep = tilt_rate_at(&tilt, 55.0f);
+    assert(mild == 154 && steep == 704);
+    assert(tilt_rate_at(&tilt, 75.0f) == steep);
+
+    int mild_total = 0;
+    int steep_total = 0;
+    for (int i = 0; i < 100; ++i) {
+        mild_total += air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, 30.0f), 10, 1);
+    }
+    for (int i = 0; i < 100; ++i) {
+        steep_total += air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, 55.0f), 10, 1);
+    }
+    assert(mild_total > 0 && steep_total > mild_total);
+    assert(air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, 15.0f), 10, 120) == 0);
+    assert(air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, 0.0f), 10, 120) < 0);
+
+    const float vertical_x[] = {1.0f, 0.0f, 0.0f};
+    assert(air_mouse_scroll_tilt_rate(&tilt, vertical_x) == 0);
+    assert(tilt_rate_at(&tilt, -40.0f) == 0); // Reacquire without a jump.
+}
+
 int main(void)
 {
+    test_held_tilt();
     air_mouse_scroll_t scroll;
     air_mouse_scroll_reset(&scroll);
     int total = 0;
@@ -37,6 +74,6 @@ int main(void)
     for (int i = 0; i < 100; ++i) fast_total += air_mouse_scroll_update(&fast, 147, 10, 120);
     for (int i = 0; i < 50; ++i) slow_total += air_mouse_scroll_update(&slow, 147, 20, 120);
     assert(fast_total - slow_total >= -2 && fast_total - slow_total <= 2);
-    puts("PASS: fractional scroll, stop, reverse, legacy host, mode switch, saturation, gaps and sample timing");
+    puts("PASS: held X tilt, angle-dependent speed, fractional scroll, stop, reverse, legacy host, mode switch, saturation, gaps and sample timing");
     return 0;
 }

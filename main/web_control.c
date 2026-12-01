@@ -2,12 +2,14 @@
 #include "web_control.h"
 
 #include <ctype.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
 
 #include "custom_mode.h"
 #include "mode_manager.h"
+#include "firmware_update.h"
 #include "esp_check.h"
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
@@ -15,6 +17,8 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_system.h"
+#include "esp_random.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -35,6 +39,7 @@
 #define CUSTOM_HTTP_TASK_STACK 8192
 #define WEB_CONTROL_TASK_STACK 8192
 #define WEB_WIFI_SCAN_MAX 32
+#define OTA_URL_MAX 512
 #define CUSTOM_HTTP_ENCODED_URL_MAX_LEN (CUSTOM_HTTP_URL_MAX_LEN * 3 + 1)
 
 static const char *TAG = "web_control";
@@ -67,6 +72,25 @@ typedef struct {
 } custom_http_task_config_t;
 
 static custom_http_task_config_t s_custom_http_config;
+
+typedef enum { OTA_IDLE, OTA_BUSY, OTA_FAILED, OTA_READY } web_ota_state_t;
+static atomic_int s_ota_state;
+static atomic_uint s_ota_pin;
+static TickType_t s_ota_retry_after;
+
+unsigned web_control_ota_pin(void)
+{
+    unsigned pin = atomic_load(&s_ota_pin);
+    if (pin == 0) {
+        unsigned candidate = 100000 + esp_random() % 900000;
+        if (atomic_compare_exchange_strong(&s_ota_pin, &pin, candidate)) pin = candidate;
+    }
+    return pin;
+}
+typedef struct {
+    wifi_config_t wifi;
+    char url[OTA_URL_MAX + 1];
+} web_ota_request_t;
 
 static const button_key_t WEB_KEYS[] = {
     BUTTON_KEY_UP, BUTTON_KEY_DOWN, BUTTON_KEY_LEFT, BUTTON_KEY_RIGHT,
@@ -415,19 +439,53 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "</div><p class='hint'>勾选要在遥控器模式切换菜单中显示的项目，至少保留一项。</p>"
         "<input type='hidden' name='submitted' value='1'>"
         "<button class='primary' type='submit'>保存模式显示</button></form></section>"
+        "<section id='tab_update' class='tab-page'><h2>固件更新</h2>"
+        "<div class='row'><label for='ota_pin'>更新码</label><input id='ota_pin' type='text' readonly data-editable "
+        "inputmode='numeric' maxlength='6' autocomplete='off' placeholder='遥控器屏幕上的 6 位数字'></div>"
+        "<div class='card'><label for='ota_file'>应用固件（caiji.bin）</label>"
+        "<input id='ota_file' type='file' accept='.bin,application/octet-stream'>"
+        "<button class='primary' type='button' onclick='uploadFirmware()'>上传并升级</button></div>"
+        "<div class='card'><label for='ota_url'>服务器固件地址（HTTPS）</label>"
+        "<input id='ota_url' type='url' readonly data-editable maxlength='512'>"
+        "<p class='hint'>使用已保存的 Wi-Fi，服务器需提供可直接下载的应用固件。</p>"
+        "<button class='primary' type='button' onclick='serverFirmware()'>联网升级</button></div>"
+        "<p id='ota_status' class='hint' role='status'></p></section>"
         "</main><nav class='tabbar'><button id='nav_wifi' type='button' onclick=\"showTab('wifi')\">Wi-Fi 设置</button>"
         "<button id='nav_buttons' type='button' onclick=\"showTab('buttons')\">按键设置</button>"
-        "<button id='nav_modes' type='button' onclick=\"showTab('modes')\">模式显示</button></nav>"
+        "<button id='nav_modes' type='button' onclick=\"showTab('modes')\">模式显示</button>"
+        "<button id='nav_update' type='button' onclick=\"showTab('update')\">更新</button></nav>"
         "<script>function toggleCard(s){const c=s.closest('.key-card'),h=s.value==='http';"
         "c.querySelector('.shortcut-fields').classList.toggle('hidden',h);"
         "c.querySelector('.http-fields').classList.toggle('hidden',!h)}"
-        "function showTab(n){const tabs=['wifi','buttons','modes'];if(!tabs.includes(n))n='wifi';tabs.forEach(x=>{document.getElementById('tab_'+x).classList.toggle('active',x===n);"
+        "function showTab(n){const tabs=['wifi','buttons','modes','update'];if(!tabs.includes(n))n='wifi';tabs.forEach(x=>{document.getElementById('tab_'+x).classList.toggle('active',x===n);"
         "document.getElementById('nav_'+x).classList.toggle('active',x===n)});history.replaceState(null,'','/?tab='+n)}"
         "document.querySelectorAll('[data-editable]').forEach(e=>{"
         "const edit=()=>{e.readOnly=false;};"
         "e.addEventListener('pointerdown',edit);e.addEventListener('click',edit);"
         "e.addEventListener('keydown',event=>{if(e.readOnly&&event.key==='Enter'){event.preventDefault();edit();}});"
         "e.addEventListener('blur',()=>{e.readOnly=true;});});"
+        "const otaStatus=document.getElementById('ota_status');let otaPending=false;"
+        "function otaPin(){const pin=document.getElementById('ota_pin').value.trim();"
+        "if(!/^\\d{6}$/.test(pin)){otaStatus.textContent='请输入遥控器屏幕上的 6 位更新码';return null}return pin;}"
+        "function uploadFirmware(){const file=document.getElementById('ota_file').files[0];"
+        "if(!file){otaStatus.textContent='请选择应用固件 .bin';return}if(otaPending)return;const pin=otaPin();if(!pin)return;"
+        "const req=new XMLHttpRequest();req.open('POST','/ota/upload');req.setRequestHeader('X-OTA-PIN',pin);"
+        "otaPending=true;otaStatus.textContent='正在上传…';"
+        "req.upload.onprogress=e=>{if(e.lengthComputable)otaStatus.textContent='上传 '+Math.round(e.loaded*100/e.total)+'%';};"
+        "req.onload=()=>{otaPending=false;otaStatus.textContent=req.responseText;};"
+        "req.onerror=()=>{otaPending=false;otaStatus.textContent='连接中断，请重新连接热点查看设备状态。';};req.send(file);}"
+        "async function serverFirmware(){const url=document.getElementById('ota_url').value.trim();"
+        "if(!url.startsWith('https://')){otaStatus.textContent='请输入 HTTPS 固件地址';return}if(otaPending)return;const pin=otaPin();if(!pin)return;"
+        "otaPending=true;otaStatus.textContent='正在连接 Wi-Fi…';try{"
+        "const result=await fetch('/ota/server',{method:'POST',headers:{'X-OTA-PIN':pin},body:url});"
+        "if(!result.ok){otaStatus.textContent=await result.text();return}"
+        "for(let i=0;i<100;i++){await new Promise(r=>setTimeout(r,2000));"
+        "try{const status=await fetch('/ota/status',{cache:'no-store'});if(!status.ok)continue;"
+        "const state=await status.text();if(state==='ready'){otaStatus.textContent='升级完成，设备即将重启。';return}"
+        "if(state==='failed'){otaStatus.textContent='联网升级失败，请检查 Wi-Fi 和固件地址。';return}"
+        "otaStatus.textContent='正在连接 Wi-Fi 或下载固件…';}catch(e){}}"
+        "otaStatus.textContent='状态连接已中断，请重新连接热点或查看设备。';"
+        "}catch(e){otaStatus.textContent='连接中断，请重新连接热点查看设备状态。';}finally{otaPending=false;}}"
         "async function scanWifi(){const e=document.getElementById('scan_status'),s=document.getElementById('wifi_ssid');"
         "e.textContent='正在扫描，请稍候…';try{const r=await fetch('/scan');if(!r.ok)throw Error();"
         "const a=await r.json(),old=s.value;s.innerHTML='';"
@@ -510,6 +568,162 @@ static esp_err_t send_save_redirect(httpd_req_t *req, const char *tab)
     httpd_resp_set_status(req, "303 See Other");
     httpd_resp_set_hdr(req, "Location", location);
     return httpd_resp_send(req, NULL, 0);
+}
+
+static esp_err_t ota_reply(httpd_req_t *req, const char *status, const char *message)
+{
+    httpd_resp_set_status(req, status);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    return httpd_resp_sendstr(req, message);
+}
+
+static bool ota_claim(httpd_req_t *req)
+{
+    TickType_t now = xTaskGetTickCount();
+    if (s_ota_retry_after != 0 && (int32_t)(now - s_ota_retry_after) < 0) {
+        ota_reply(req, "429 Too Many Requests", "请稍候再试。");
+        return false;
+    }
+    char header[7], expected[7];
+    snprintf(expected, sizeof(expected), "%06u", web_control_ota_pin());
+    if (httpd_req_get_hdr_value_str(req, "X-OTA-PIN", header, sizeof(header)) != ESP_OK ||
+        strcmp(header, expected) != 0) {
+        s_ota_retry_after = now + pdMS_TO_TICKS(1000);
+        ota_reply(req, "403 Forbidden", "请输入遥控器屏幕上的更新码。");
+        return false;
+    }
+    s_ota_retry_after = 0;
+    int state = atomic_load(&s_ota_state);
+    if (state == OTA_BUSY || state == OTA_READY ||
+        !atomic_compare_exchange_strong(&s_ota_state, &state, OTA_BUSY)) {
+        ota_reply(req, "409 Conflict", "已有更新任务正在运行。");
+        return false;
+    }
+    return true;
+}
+
+static int ota_read_request(void *context, void *buffer, size_t capacity)
+{
+    return httpd_req_recv(context, buffer, capacity);
+}
+
+static esp_err_t ota_upload_handler(httpd_req_t *req)
+{
+    if (req->content_len == 0 || req->content_len > firmware_update_capacity()) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        ota_reply(req, "413 Content Too Large", "固件为空、超过分区大小，或设备尚未启用 OTA。");
+        return ESP_FAIL;
+    }
+    if (!ota_claim(req)) return ESP_FAIL;
+
+    esp_err_t ret = firmware_update_upload(req->content_len, ota_read_request, req);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "OTA upload failed: %s", esp_err_to_name(ret));
+        atomic_store(&s_ota_state, OTA_FAILED);
+        httpd_resp_set_hdr(req, "Connection", "close");
+        ota_reply(req, "400 Bad Request", "升级失败，请检查是否为完整的遥控器应用固件 caiji.bin。");
+        return ESP_FAIL;
+    }
+    atomic_store(&s_ota_state, OTA_READY);
+    ota_reply(req, "200 OK", "升级完成，设备即将重启。");
+    vTaskDelay(pdMS_TO_TICKS(750));
+    esp_restart();
+    return ESP_OK;
+}
+
+static void ota_download_task(void *arg)
+{
+    web_ota_request_t *update = arg;
+    esp_err_t ret = esp_wifi_set_config(WIFI_IF_STA, &update->wifi);
+    if (ret == ESP_OK) {
+        xEventGroupClearBits(s_wifi_events, WIFI_CONNECTED_BIT | WIFI_DISCONNECTED_BIT);
+        ret = esp_wifi_connect();
+    }
+    if (ret == ESP_OK) {
+        EventBits_t bits = xEventGroupWaitBits(s_wifi_events, WIFI_CONNECTED_BIT | WIFI_DISCONNECTED_BIT,
+                                              pdTRUE, pdFALSE, pdMS_TO_TICKS(CUSTOM_HTTP_CONNECT_TIMEOUT_MS));
+        ret = (bits & WIFI_CONNECTED_BIT) ? firmware_update_download(update->url) : ESP_ERR_TIMEOUT;
+    }
+    free(update);
+    if (ret == ESP_OK) {
+        atomic_store(&s_ota_state, OTA_READY);
+        vTaskDelay(pdMS_TO_TICKS(2500));
+        esp_restart();
+    }
+    ESP_LOGW(TAG, "OTA download failed: %s", esp_err_to_name(ret));
+    esp_wifi_disconnect();
+    atomic_store(&s_ota_state, OTA_FAILED);
+    vTaskDelete(NULL);
+}
+
+static esp_err_t ota_server_handler(httpd_req_t *req)
+{
+    if (req->content_len <= 8 || req->content_len > OTA_URL_MAX) {
+        ota_reply(req, "400 Bad Request", "HTTPS 固件地址长度无效。");
+        return ESP_FAIL;
+    }
+    if (!ota_claim(req)) return ESP_FAIL;
+
+    char *url = NULL;
+    esp_err_t ret = receive_post_body(req, &url);
+    if (ret != ESP_OK) {
+        atomic_store(&s_ota_state, OTA_FAILED);
+        return ret;
+    }
+    size_t authority = strcspn(url + 8, "/?#");
+    if (strlen(url) != req->content_len || strncmp(url, "https://", 8) != 0 ||
+        authority == 0 || memchr(url + 8, '@', authority) != NULL ||
+        strpbrk(url, " \r\n\t") != NULL ||
+        custom_mode_get_wifi_ssid()[0] == '\0' || firmware_update_capacity() == 0) {
+        free(url);
+        atomic_store(&s_ota_state, OTA_FAILED);
+        return ota_reply(req, "400 Bad Request", "请先保存 Wi-Fi 设置并填写有效的 HTTPS 固件地址。");
+    }
+    web_ota_request_t *update = calloc(1, sizeof(*update));
+    if (update != NULL) {
+        memcpy(update->url, url, req->content_len + 1);
+        const char *ssid = custom_mode_get_wifi_ssid();
+        memcpy(update->wifi.sta.ssid, ssid, strlen(ssid));
+        const char *password = custom_mode_get_wifi_password();
+        memcpy(update->wifi.sta.password, password, strlen(password));
+    }
+    free(url);
+    if (update == NULL || xTaskCreate(ota_download_task, "ota_download", 8192, update, 5, NULL) != pdPASS) {
+        free(update);
+        atomic_store(&s_ota_state, OTA_FAILED);
+        return httpd_resp_send_500(req);
+    }
+    return ota_reply(req, "202 Accepted", "已开始联网更新。");
+}
+
+static esp_err_t ota_status_handler(httpd_req_t *req)
+{
+    int state = atomic_load(&s_ota_state);
+    return ota_reply(req, "200 OK", state == OTA_READY ? "ready" :
+                     state == OTA_FAILED ? "failed" : state == OTA_BUSY ? "busy" : "idle");
+}
+
+// AP+STA OTA must not expose the portal or its saved Wi-Fi settings on the LAN.
+static esp_err_t portal_accept_ap_only(httpd_handle_t hd, int sockfd)
+{
+    (void)hd;
+    struct sockaddr_storage local = {0};
+    socklen_t length = sizeof(local);
+    esp_netif_ip_info_t ap_ip;
+    if (getsockname(sockfd, (struct sockaddr *)&local, &length) != 0 ||
+        esp_netif_get_ip_info(s_ap_netif, &ap_ip) != ESP_OK) return ESP_FAIL;
+    if (local.ss_family == AF_INET) {
+        const struct sockaddr_in *address = (const struct sockaddr_in *)&local;
+        return address->sin_addr.s_addr == ap_ip.ip.addr ? ESP_OK : ESP_FAIL;
+    }
+#if CONFIG_LWIP_IPV6
+    if (local.ss_family == AF_INET6) {
+        const struct sockaddr_in6 *address = (const struct sockaddr_in6 *)&local;
+        if (IN6_IS_ADDR_V4MAPPED(&address->sin6_addr) &&
+            memcmp(&address->sin6_addr.s6_addr[12], &ap_ip.ip.addr, 4) == 0) return ESP_OK;
+    }
+#endif
+    return ESP_FAIL;
 }
 
 static esp_err_t save_modes_post_handler(httpd_req_t *req)
@@ -664,12 +878,14 @@ static void dns_task(void *arg)
     };
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
+    esp_netif_ip_info_t ap_ip;
+    if (esp_netif_get_ip_info(s_ap_netif, &ap_ip) != ESP_OK) goto finish;
     struct sockaddr_in server = {
         .sin_family = AF_INET,
         .sin_port = htons(DNS_PORT),
-        .sin_addr.s_addr = htonl(INADDR_ANY),
+        .sin_addr.s_addr = ap_ip.ip.addr,
     };
-    bind(sock, (struct sockaddr *)&server, sizeof(server));
+    if (bind(sock, (struct sockaddr *)&server, sizeof(server)) != 0) goto finish;
 
     uint8_t packet[512];
     while (s_dns_running) {
@@ -695,11 +911,13 @@ static void dns_task(void *arg)
             response[pos++] = 0x00; response[pos++] = 0x01;
             response[pos++] = 0x00; response[pos++] = 0x00; response[pos++] = 0x00; response[pos++] = 0x3C;
             response[pos++] = 0x00; response[pos++] = 0x04;
-            response[pos++] = 192; response[pos++] = 168; response[pos++] = 4; response[pos++] = 1;
+            memcpy(&response[pos], &ap_ip.ip.addr, 4);
+            pos += 4;
             sendto(sock, response, pos, 0, (struct sockaddr *)&from, from_len);
         }
     }
 
+finish:
     closesocket(sock);
     s_dns_sock = -1;
     s_dns_task = NULL;
@@ -926,6 +1144,8 @@ static esp_err_t web_control_start_sync(void)
     httpd_config_t http_cfg = HTTPD_DEFAULT_CONFIG();
     http_cfg.uri_match_fn = httpd_uri_match_wildcard;
     http_cfg.stack_size = 8192;
+    http_cfg.max_uri_handlers = 12;
+    http_cfg.open_fn = portal_accept_ap_only;
     ESP_RETURN_ON_ERROR(httpd_start(&s_httpd, &http_cfg), TAG, "http start failed");
 
     httpd_uri_t root = {.uri = "/", .method = HTTP_GET, .handler = root_get_handler};
@@ -945,6 +1165,14 @@ static esp_err_t web_control_start_sync(void)
     httpd_register_uri_handler(s_httpd, &save_buttons);
     httpd_uri_t save_modes = {.uri = "/save_modes", .method = HTTP_POST, .handler = save_modes_post_handler};
     httpd_register_uri_handler(s_httpd, &save_modes);
+    const httpd_uri_t ota_handlers[] = {
+        {.uri = "/ota/upload", .method = HTTP_POST, .handler = ota_upload_handler},
+        {.uri = "/ota/server", .method = HTTP_POST, .handler = ota_server_handler},
+        {.uri = "/ota/status", .method = HTTP_GET, .handler = ota_status_handler},
+    };
+    for (size_t i = 0; i < sizeof(ota_handlers) / sizeof(ota_handlers[0]); i++) {
+        httpd_register_uri_handler(s_httpd, &ota_handlers[i]);
+    }
     httpd_register_uri_handler(s_httpd, &all);
 
     s_dns_running = true;
@@ -959,6 +1187,11 @@ static esp_err_t web_control_stop_sync(void)
     if (s_httpd != NULL) {
         httpd_stop(s_httpd);
         s_httpd = NULL;
+    }
+
+    // Stop servicing new requests, then allow an accepted download to finish.
+    while (atomic_load(&s_ota_state) == OTA_BUSY || atomic_load(&s_ota_state) == OTA_READY) {
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 
     s_dns_running = false;

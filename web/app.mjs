@@ -1,5 +1,5 @@
 import { ESPLoader, Transport } from "./vendor/esptool-js-0.7.0.js";
-import { validateManifest, checkedBytes, checkApplicationImage, progressPercent } from "./firmware-utils.mjs";
+import { OTA_RESET_ADDRESS, checkOtaResetImage, validateManifest, checkedBytes, checkApplicationImage, progressPercent } from "./firmware-utils.mjs";
 
 const $ = id => document.getElementById(id);
 const supported = Boolean(navigator.serial && globalThis.isSecureContext);
@@ -85,6 +85,7 @@ async function install(custom = false) {
         const response = await fetch(new URL(part.path, manifestUrl), { cache: "no-store" });
         if (!response.ok) throw new Error("固件下载失败，请稍后重试。");
         const data = await checkedBytes(new Uint8Array(await response.arrayBuffer()), part.size, part.sha256);
+        if (part.offset === OTA_RESET_ADDRESS) checkOtaResetImage(data);
         files.push({ address: part.offset, data });
         line("下载校验通过：" + part.name);
       }

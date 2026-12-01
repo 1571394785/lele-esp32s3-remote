@@ -183,6 +183,7 @@ void app_mouse_state_init(app_mouse_state_t *state)
     state->air_y_accum = 0;
     air_mouse_frame_reset(&state->air_frame);
     air_mouse_scroll_reset(&state->air_scroll);
+    state->air_scroll_tilt = (air_mouse_scroll_tilt_t){0};
     state->air_scroll_mode = false;
     state->active = false;
     state->suppress_until_release = false;
@@ -201,6 +202,7 @@ void app_mouse_enter(app_mouse_state_t *state, uint16_t initial_mask)
     state->air_y_accum = 0;
     air_mouse_frame_reset(&state->air_frame);
     air_mouse_scroll_reset(&state->air_scroll);
+    state->air_scroll_tilt = (air_mouse_scroll_tilt_t){0};
     state->air_scroll_mode = false;
     state->active = true;
     state->suppress_until_release = initial_mask != 0;
@@ -218,6 +220,7 @@ esp_err_t app_mouse_leave(app_mouse_state_t *state)
     state->air_y_accum = 0;
     air_mouse_frame_reset(&state->air_frame);
     air_mouse_scroll_reset(&state->air_scroll);
+    state->air_scroll_tilt = (air_mouse_scroll_tilt_t){0};
     state->air_scroll_mode = false;
     return ble_hid_send_mouse_report(0, 0, 0, 0);
 }
@@ -241,6 +244,7 @@ esp_err_t app_mouse_handle(app_mouse_state_t *state, uint16_t button_mask, uint3
         state->air_x_accum = 0;
         state->air_y_accum = 0;
         air_mouse_scroll_reset(&state->air_scroll);
+        state->air_scroll_tilt.calibrated = false;
         state->air_scroll_mode = scroll_mode;
     }
     if (directions != state->direction_mask) {
@@ -276,18 +280,24 @@ esp_err_t app_mouse_handle(app_mouse_state_t *state, uint16_t button_mask, uint3
         if (have_new_attitude) {
             int32_t horizontal = 0;
             int32_t vertical = 0;
-            air_mouse_frame_update(&state->air_frame, &attitude.imu,
-                                   attitude.timestamp_ms, &horizontal, &vertical);
-            int32_t air_y_value = deadzone_i32(vertical);
+            bool have_frame = air_mouse_frame_update(&state->air_frame, &attitude.imu,
+                                                     attitude.timestamp_ms, &horizontal, &vertical);
             if (scroll_mode) {
                 uint32_t elapsed_ms = state->last_air_sample_ms == 0 ?
                                       MOUSE_REPORT_PERIOD_MS : attitude.timestamp_ms - state->last_air_sample_ms;
-                wheel_value = air_mouse_scroll_update(&state->air_scroll,
-                    apply_air_sensitivity(air_y_value, s_air_wheel_sensitivity),
+                if (!have_frame || elapsed_ms > AIR_MOUSE_SCROLL_MAX_SAMPLE_GAP_MS) {
+                    state->air_scroll_tilt.calibrated = false;
+                }
+                // Keep the original screen-vertical gyro scroll alongside the X-axis hold.
+                int32_t tilt_rate = have_frame ?
+                    air_mouse_scroll_tilt_rate(&state->air_scroll_tilt, state->air_frame.gravity) : 0;
+                int32_t rate = apply_air_sensitivity(deadzone_i32(vertical) + tilt_rate,
+                                                     s_air_wheel_sensitivity);
+                wheel_value = air_mouse_scroll_update(&state->air_scroll, rate,
                     elapsed_ms, ble_hid_get_wheel_resolution());
             } else {
                 state->air_y_accum += apply_air_accel(apply_air_sensitivity(
-                    air_y_value, s_air_y_sensitivity));
+                    deadzone_i32(vertical), s_air_y_sensitivity));
                 state->air_x_accum += apply_air_accel(apply_air_sensitivity(
                     deadzone_i32(horizontal), s_air_x_sensitivity));
                 dx_value += state->air_x_accum / AIR_MOUSE_BASE_DIVISOR;

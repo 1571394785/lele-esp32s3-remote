@@ -9,6 +9,8 @@ import shutil
 import urllib.request
 import zipfile
 
+from package_release import release_flash_files, validate_flash_part
+
 API = "https://api.github.com/repos/1571394785/lele-esp32s3-remote/releases"
 
 
@@ -28,10 +30,7 @@ def import_release(site, release, archive_bytes):
             raise ValueError("Expected exactly one flash layout")
         prefix = candidates[0].removesuffix("flasher_args.json")
         args = json.loads(archive.read(candidates[0]))
-        expected = {"0x0": "bootloader/bootloader.bin", "0x8000": "partition_table/partition-table.bin",
-                    "0x10000": "caiji.bin"}
-        if args["flash_files"] != expected:
-            raise ValueError("Unexpected release flash layout")
+        expected = release_flash_files(args, "caiji.bin")
         checksum_name = prefix + "SHA256SUMS"
         if checksum_name not in archive.namelist():
             checksum_name = prefix.removesuffix("firmware/") + "SHA256SUMS"
@@ -44,9 +43,7 @@ def import_release(site, release, archive_bytes):
             digest = hashlib.sha256(data).hexdigest()
             if sums.get(name.removeprefix(checksum_prefix)) != digest:
                 raise ValueError("Release firmware checksum mismatch: " + relative)
-            limit = {"0x0": 0x8000, "0x8000": 0x1000, "0x10000": 0x300000}[offset]
-            if not 0 < len(data) <= limit:
-                raise ValueError("Release firmware exceeds partition")
+            validate_flash_part(offset, data)
             binaries.append((relative, data))
             parts.append({"name": Path(relative).name, "path": relative, "offset": int(offset, 16),
                           "size": len(data), "sha256": digest})

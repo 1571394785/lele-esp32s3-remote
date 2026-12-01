@@ -3,6 +3,7 @@ name: Build and release firmware
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -36,6 +37,7 @@ jobs:
         shell: bash
     outputs:
       version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -43,14 +45,24 @@ jobs:
       - name: Generate build version
         id: version
         run: |
-          version="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:7}"
-          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          publish=true
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            version="$GITHUB_REF_NAME"
+          else
+            version="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:7}"
+            tags=$(git ls-remote --tags origin)
+            if awk -v sha="$GITHUB_SHA" '$1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+(\^\{\})?$/ { found=1 } END { exit !found }' <<< "$tags"; then
+              publish=false
+            fi
+          fi
+          printf 'version=%s\npublish=%s\n' "$version" "$publish" >> "$GITHUB_OUTPUT"
       - name: Compile, test, and package
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           . /opt/esp/idf/export.sh
-          idf.py build
+          idf.py -D "PROJECT_VER=$RELEASE_VERSION" build
           python tests/run_air_mouse_frame.py
           python tools/package_release.py --version "$RELEASE_VERSION" --commit "$GITHUB_SHA"
           python tools/build_web.py
@@ -64,7 +76,10 @@ jobs:
 
   publish:
     needs: [build, web-tests]
-    if: github.event_name != 'pull_request' && github.event_name != 'repository_dispatch' && github.ref == 'refs/heads/main'
+    if: >-
+      needs.build.outputs.publish == 'true' &&
+      (github.ref == 'refs/heads/main' || github.ref_type == 'tag') &&
+      github.event_name != 'pull_request' && github.event_name != 'repository_dispatch'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
-import { validateManifest, checkedBytes, checkApplicationImage, progressPercent } from "../web/firmware-utils.mjs";
+import { OTA_RESET_ADDRESS, checkOtaResetImage, validateManifest, checkedBytes, checkApplicationImage, progressPercent } from "../web/firmware-utils.mjs";
 
 const base = new URL("https://example.com/remote/firmware/manifest.json");
 function manifest() {
@@ -22,6 +22,19 @@ test("only the three expected ESP32-S3 regions can be written", () => {
   assert.throws(() => validateManifest(duplicate, base));
   const overlap = manifest(); overlap.parts[1].size = 4097;
   assert.throws(() => validateManifest(overlap, base));
+});
+
+test("OTA layouts require an exact erased selection image", () => {
+  const value = manifest();
+  const reset = { offset: 0x610000, path: "ota_data_initial.bin", size: 8192, sha256: "a".repeat(64) };
+  value.parts.push(reset);
+  assert.equal(validateManifest(value, base).parts.length, 4);
+  const data = new Uint8Array(8192).fill(0xff);
+  checkOtaResetImage(data);
+  data[0] = 0;
+  assert.throws(() => checkOtaResetImage(data));
+  reset.size--;
+  assert.throws(() => validateManifest(value, base));
 });
 
 test("external and parent-directory firmware URLs are refused", () => {
@@ -103,7 +116,7 @@ async function appFixture(options = {}) {
         assert.equal(settings.calculateMD5Hash(new Uint8Array([97, 98, 99])), "900150983cd24fb0d6963f7d28e17f72");
       }
     },
-    validateManifest, checkApplicationImage, progressPercent,
+    OTA_RESET_ADDRESS, checkOtaResetImage, validateManifest, checkApplicationImage, progressPercent,
     checkedBytes: (bytes, size, hash) => checkedBytes(bytes, size, hash, webcrypto),
     async fetch(url) {
       if (String(url).endsWith("releases.json")) return { ok: true, json: async () => [
