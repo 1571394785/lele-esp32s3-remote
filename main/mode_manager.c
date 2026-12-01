@@ -146,7 +146,7 @@ static const char * const SETTINGS_MENU_ITEMS[] = {
     "滚轮灵敏度",
     "数据采集",
     "手势识别",
-    "联网更新",
+    "更新",
 };
 #define SETTINGS_NETWORK_UPDATE_INDEX (sizeof(SETTINGS_MENU_ITEMS) / sizeof(SETTINGS_MENU_ITEMS[0]) - 1)
 
@@ -321,6 +321,7 @@ static void fill_view(mode_view_t *view)
         view->show_data_collection = s_menu_page == MENU_PAGE_DATA_COLLECTION;
         view->show_gesture_inference = s_menu_page == MENU_PAGE_GESTURE_INFERENCE;
         view->show_update_progress = false;
+        view->settings_version = NULL;
         view->show_network_update = s_menu_page == MENU_PAGE_NETWORK_UPDATE;
         view->show_devices = s_menu_page == MENU_PAGE_DEVICES;
         view->blink_selected = false;
@@ -378,14 +379,15 @@ static void fill_view(mode_view_t *view)
             const firmware_catalog_t *catalog = web_control_update_catalog();
             if (state == NETWORK_UPDATE_LIST_READY && catalog->count != 0) {
                 if (s_update_confirm) {
-                    view->title = "确认安装";
-                    view->line1 = catalog->versions[s_menu_sel];
-                    view->line2 = "安装后重启";
+                    bool downloadable = s_menu_sel != 0 || catalog->current_downloadable;
+                    view->title = downloadable ? "确认安装" : "当前版本";
+                    view->line1 = catalog->labels[s_menu_sel];
+                    view->line2 = downloadable ? "安装后重启" : "尚未发布";
                 } else {
                     view->item_count = catalog->count;
                     view->show_scrollbar = view->item_count > 3;
                     for (uint8_t i = 0; i < catalog->count; ++i) {
-                        view->items[i] = catalog->versions[i];
+                        view->items[i] = catalog->labels[i];
                     }
                 }
             } else if (state == NETWORK_UPDATE_IDLE || state == NETWORK_UPDATE_FETCHING) {
@@ -410,6 +412,8 @@ static void fill_view(mode_view_t *view)
 
         case MENU_PAGE_SETTINGS:
             view->title = "设置";
+            view->settings_version = firmware_update_current_version();
+            view->settings_version_row = SETTINGS_NETWORK_UPDATE_INDEX;
             view->item_count = sizeof(SETTINGS_MENU_ITEMS) / sizeof(SETTINGS_MENU_ITEMS[0]);
             view->show_scrollbar = view->item_count > 3;
             for (uint8_t i = 0; i < view->item_count; i++) {
@@ -539,6 +543,7 @@ static void fill_view(mode_view_t *view)
     view->show_air_wheel_config = false;
     view->show_data_collection = false;
     view->show_gesture_inference = false;
+    view->settings_version = NULL;
     view->show_network_update = false;
     view->show_update_progress = false;
     view->show_devices = false;
@@ -641,6 +646,8 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                 } else if (key == BUTTON_KEY_FUNC1) {
                     if (listing && !s_update_confirm) {
                         s_update_confirm = true;
+                    } else if (listing && s_menu_sel == 0 && !catalog->current_downloadable) {
+                        s_update_confirm = false;
                     } else if (action != NULL) {
                         action->type = listing ? MODE_ACTION_UPDATE_INSTALL : MODE_ACTION_UPDATE_FETCH;
                         action->value = s_menu_sel;

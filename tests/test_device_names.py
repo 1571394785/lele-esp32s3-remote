@@ -74,7 +74,9 @@ static uint32_t s_device_scroll_step;
 static unsigned marquee_calls;
 static int ssd1306_draw_text16_marquee(int page,int col,int width,const char*t,uint32_t step){(void)page;(void)col;(void)width;(void)t;(void)step;++marquee_calls;return 0;}
 static int invert_page,arrow_page;
-static int ssd1306_draw_text16(int page,int col,const char*t){(void)page;(void)col;(void)t;return 0;}
+static int ssd1306_text16_width(const char*t){return (int)strlen(t)*8;}
+static int last_text_column;
+static int ssd1306_draw_text16(int page,int col,const char*t){(void)page;(void)t;last_text_column=col;return 0;}
 static int ssd1306_fill_rect(int x,int y,int w,int h,bool on){assert(x==2&&w>=2&&w<=5&&h==1&&on);arrow_page=(y/16)*2;return 0;}
 static int ssd1306_draw_scrollbar(int a,int b,int c,int d,int e){(void)a;(void)b;(void)c;(void)d;(void)e;return 0;}
 static int ssd1306_invert_area(int a,int b,int c,int d){(void)b;(void)c;(void)d;invert_page=a;return 0;}
@@ -159,6 +161,13 @@ int main(void){
  marquee_calls=0;invert_page=-1;arrow_page=-1;
  assert(!draw_menu_list(&view,0));
  assert(marquee_calls==2&&invert_page==4&&arrow_page==-1);
+ view=(mode_view_t){.settings_version="v0.3.2",.settings_version_row=0,.item_count=1,.items={"更新"}};
+ marquee_calls=0;
+ assert(!draw_menu_list(&view,0));
+ assert(marquee_calls==0&&last_text_column==80);
+ view.settings_version="version-long-enough-to-scroll";
+ assert(!draw_menu_list(&view,0));
+ assert(marquee_calls==1);
  assert(!device_names_reset());assert(!device_names_init());expect(0,"设备1");expect(1,"设备2");expect(5,"设备6");
  puts("PASS: names survive cold boot, UTF-8/limits, atomic batch save, NVS failures, form decoding/errors, HTML escaping, marquee and active-row inversion");
 }

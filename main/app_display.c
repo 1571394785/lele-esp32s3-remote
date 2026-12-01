@@ -221,6 +221,19 @@ static esp_err_t draw_menu_list(const mode_view_t *view, uint32_t now_ms)
         if (view->show_devices) {
             ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(base_page + i * 2, 16, end_col - 16, label, s_device_scroll_step),
                                 TAG, "draw device name pixels");
+        } else if (view->settings_version != NULL && idx == view->settings_version_row) {
+            int version_column = end_col - ssd1306_text16_width(view->settings_version);
+            int page = base_page + i * 2;
+            if (version_column >= ssd1306_text16_width(label) + 4) {
+                ESP_RETURN_ON_ERROR(ssd1306_draw_text16(page, 0, label), TAG, "draw update setting");
+                ESP_RETURN_ON_ERROR(ssd1306_draw_text16(page, version_column, view->settings_version),
+                                    TAG, "draw installed version");
+            } else {
+                char text[64];
+                snprintf(text, sizeof(text), "%s %s", label, view->settings_version);
+                ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(page, 0, end_col, text, s_device_scroll_step),
+                                    TAG, "draw scrolling installed version");
+            }
         } else if (view->show_network_update) {
             ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(base_page + i * 2, 0, end_col, label, s_device_scroll_step),
                                 TAG, "draw update version");
@@ -455,8 +468,8 @@ esp_err_t app_display_render_view(const mode_view_t *view, bool connected, const
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (!view->show_devices && !view->show_network_update) s_device_scroll_active = false;
-    if (view->show_network_update &&
+    if (!view->show_devices && !view->show_network_update && view->settings_version == NULL) s_device_scroll_active = false;
+    if ((view->show_network_update || view->settings_version != NULL) &&
         (!s_device_scroll_active || strcmp(view->title, s_device_scroll_title) != 0)) {
         s_device_scroll_step = 0;
         s_device_scroll_active = true;
@@ -467,7 +480,7 @@ esp_err_t app_display_render_view(const mode_view_t *view, bool connected, const
     if (view->screen == APP_SCREEN_MENU) {
         ESP_RETURN_ON_ERROR(draw_menu_view(view, addr, now_ms, last_status_refresh_ms),
                             TAG, "draw menu view");
-        if ((view->show_gesture_inference || view->show_devices || view->show_network_update) && last_status_refresh_ms != NULL) {
+        if ((view->show_gesture_inference || view->show_devices || view->show_network_update || view->settings_version != NULL) && last_status_refresh_ms != NULL) {
             *last_status_refresh_ms = now_ms;
         }
     } else {
@@ -478,6 +491,6 @@ esp_err_t app_display_render_view(const mode_view_t *view, bool connected, const
     }
 
     esp_err_t ret = ssd1306_flush();
-    if (ret == ESP_OK && (view->show_devices || view->show_network_update)) ++s_device_scroll_step;
+    if (ret == ESP_OK && (view->show_devices || view->show_network_update || view->settings_version != NULL)) ++s_device_scroll_step;
     return ret;
 }

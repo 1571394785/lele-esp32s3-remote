@@ -31,6 +31,8 @@ typedef struct {
     bool show_data_collection; // show serial CSV data collection controls
     bool show_gesture_inference; // show on-device gesture inference controls
     bool show_network_update;
+    const char *settings_version;
+    uint8_t settings_version_row;
     bool show_update_progress;
     uint8_t update_progress;
     bool show_devices;         // show device slot list

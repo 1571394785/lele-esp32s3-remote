@@ -26,6 +26,11 @@ static bool matches_project(const esp_app_desc_t *image)
                    sizeof(image->project_name)) == 0;
 }
 
+const char *firmware_update_current_version(void)
+{
+    return esp_app_get_description()->version;
+}
+
 size_t firmware_update_capacity(void)
 {
     const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
@@ -128,6 +133,26 @@ static bool valid_version(const char *version)
            strspn(version, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == length;
 }
 
+static void format_release_label(char *label, const char *version, const char *name, bool current)
+{
+    const char *prefix = current ? "当前 " : "";
+    if (name == NULL || name[0] == '\0') name = version;
+    bool add_version = strstr(name, version) == NULL;
+    size_t limit = FIRMWARE_LABEL_LENGTH - strlen(prefix) - (add_version ? strlen(version) + 3 : 0);
+    size_t length = strlen(name);
+    if (length > limit) {
+        length = limit;
+        while (((unsigned char)name[length] & 0xc0) == 0x80) --length;
+    }
+    int written = snprintf(label, FIRMWARE_LABEL_LENGTH + 1, "%s%.*s", prefix, (int)length, name);
+    if (add_version) {
+        snprintf(label + written, FIRMWARE_LABEL_LENGTH + 1 - written, " (%s)", version);
+    }
+    for (char *c = label; *c != '\0'; ++c) {
+        if ((unsigned char)*c < 0x20 || *c == 0x7f) *c = ' ';
+    }
+}
+
 static esp_err_t parse_catalog(firmware_catalog_t *catalog, const char *data, size_t size)
 {
     cJSON *root = cJSON_ParseWithLength(data, size);
@@ -137,15 +162,26 @@ static esp_err_t parse_catalog(firmware_catalog_t *catalog, const char *data, si
         return ESP_ERR_INVALID_RESPONSE;
     }
 
-    catalog->count = 0;
-    const char *running_version = esp_app_get_description()->version;
+    const char *running_version = firmware_update_current_version();
+    catalog->count = 1;
+    catalog->current_downloadable = false;
+    snprintf(catalog->versions[0], sizeof(catalog->versions[0]), "%s", running_version);
+    format_release_label(catalog->labels[0], running_version, NULL, true);
     cJSON *entry;
     cJSON_ArrayForEach(entry, versions) {
         const char *version = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entry, "version"));
-        if (!valid_version(version) || strcmp(version, running_version) == 0 ||
+        if (!valid_version(version) ||
             cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(entry, "prerelease"))) continue;
+        const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entry, "name"));
+        if (strcmp(version, running_version) == 0) {
+            catalog->current_downloadable = true;
+            format_release_label(catalog->labels[0], version, name, true);
+            continue;
+        }
+        if (catalog->count == FIRMWARE_VERSION_LIMIT) continue;
         snprintf(catalog->versions[catalog->count], sizeof(catalog->versions[0]), "%s", version);
-        if (++catalog->count == FIRMWARE_VERSION_LIMIT) break;
+        format_release_label(catalog->labels[catalog->count], version, name, false);
+        ++catalog->count;
     }
     cJSON_Delete(root);
     return ESP_OK;

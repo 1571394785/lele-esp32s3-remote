@@ -821,7 +821,8 @@ void web_control_fetch_updates(void)
 
 void web_control_install_update(uint8_t selection)
 {
-    if (web_control_update_state() == NETWORK_UPDATE_LIST_READY && selection < s_update_catalog.count) {
+    if (web_control_update_state() == NETWORK_UPDATE_LIST_READY && selection < s_update_catalog.count &&
+        (selection != 0 || s_update_catalog.current_downloadable)) {
         start_network_update(s_update_catalog.versions[selection]);
     }
 }

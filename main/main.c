@@ -338,7 +338,7 @@ void app_main(void)
         }
 
         bool status_refresh = view.screen == APP_SCREEN_MENU &&
-                              (((view.show_devices || view.show_network_update) && now_ms - last_status_refresh_ms >= 33) ||
+                              (((view.show_devices || view.show_network_update || view.settings_version != NULL) && now_ms - last_status_refresh_ms >= 33) ||
                                (view.show_status && now_ms - last_status_refresh_ms >= 100));
         bool gesture_refresh = view.screen == APP_SCREEN_MENU && view.show_gesture_inference &&
                                now_ms - last_status_refresh_ms >= 250;
@@ -350,7 +350,7 @@ void app_main(void)
                                                     &last_status_refresh_ms,
                                                     &last_header_refresh_ms));
 
-            if ((!view.show_devices && !view.show_network_update) || manager_changed || connected != prev_connected)
+            if ((!view.show_devices && !view.show_network_update && view.settings_version == NULL) || manager_changed || connected != prev_connected)
                 ESP_LOGI(TAG, "Screen: %s / %s / %s  conn=%s",
                      view.title, view.line1 ? view.line1 : "-",
                      view.line2 ? view.line2 : "-", addr ? addr : "none");

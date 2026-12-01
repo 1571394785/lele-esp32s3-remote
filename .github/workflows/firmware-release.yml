@@ -49,6 +49,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             version="$GITHUB_REF_NAME"
+            [[ "$(cat version.txt)" == "$version" ]]
           else
             version="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:7}"
             tags=$(git ls-remote --tags origin)
@@ -62,7 +63,7 @@ jobs:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           . /opt/esp/idf/export.sh
-          idf.py -D "PROJECT_VER=$RELEASE_VERSION" build
+          idf.py build
           python tests/run_air_mouse_frame.py
           python tools/package_release.py --version "$RELEASE_VERSION" --commit "$GITHUB_SHA"
           python tools/build_web.py
