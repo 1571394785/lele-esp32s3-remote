@@ -336,15 +336,17 @@ static esp_err_t draw_menu_view(const mode_view_t *view, const char *addr,
         ESP_RETURN_ON_ERROR(ssd1306_draw_text16(2, 0, "Powered"), TAG, "draw about powered");
         ESP_RETURN_ON_ERROR(ssd1306_draw_text16(4, 0, "By 乐乐"), TAG, "draw about author");
         ESP_RETURN_ON_ERROR(qrcode_v2_make(ABOUT_QR_URL, qr), TAG, "make about qr");
-        const int module_size = 2;
-        const int quiet_zone = 7; // 50 pixels of modules plus two 7-pixel margins.
+        const int top_color_band = 16;
+        const int module_size = 1;
+        const int quiet_zone = 4 * module_size;
         const int qr_size = QR_V2_SIZE * module_size + 2 * quiet_zone;
-        const int qr_x = OLED_WIDTH - qr_size;
-        ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x, 0, qr_size, qr_size, true), TAG, "draw about qr background");
+        const int qr_x = OLED_WIDTH - qr_size - 4;
+        const int qr_y = top_color_band + (OLED_HEIGHT - top_color_band - qr_size) / 2;
+        ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x, qr_y, qr_size, qr_size, true), TAG, "draw about qr background");
         for (int y = 0; y < QR_V2_SIZE; y++) {
             for (int x = 0; x < QR_V2_SIZE; x++) {
                 if (qr[y][x]) {
-                    ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x + quiet_zone + x * module_size, quiet_zone + y * module_size,
+                    ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x + quiet_zone + x * module_size, qr_y + quiet_zone + y * module_size,
                                                            module_size, module_size, false),
                                         TAG, "draw about qr module");
                 }
