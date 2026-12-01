@@ -10,7 +10,7 @@ names = ["slot_key", "load_device_slots", "save_selected_slot", "save_device_slo
          "wait_flag_clear", "stop_advertising_now", "bond_has_irk", "address_matches_bond",
          "get_slot_bond", "address_matches_slot", "selected_filter_identity", "configure_slot_filter",
          "configure_discoverable", "addr_is_any_slot", "addr_is_allowed_for_security",
-         "start_advertising_if_ready", "gap_event_handler", "ble_hid_disconnect",
+         "start_advertising_if_ready", "tick_reached", "handle_auth_failure", "gap_event_handler", "ble_hid_disconnect",
          "ble_hid_select_device_slot", "start_selected_slot", "ble_hid_connect_selected_device",
          "ble_hid_poll", "ble_hid_switch_device_slot", "ble_hid_enter_pairing_mode"]
 
@@ -56,6 +56,8 @@ harness = r'''
 #define TAG "test"
 typedef uint8_t esp_bd_addr_t[6];
 typedef unsigned TickType_t;
+static volatile bool s_pairing_retry_pending;
+static volatile TickType_t s_pairing_retry_tick;
 typedef int nvs_handle_t;
 typedef int esp_err_t;
 typedef int esp_bt_status_t;
@@ -175,10 +177,14 @@ int main(void){
  assert(!stored[2].valid && stored[0].valid && stored[1].valid && s_selected_device_slot==2);
  assert(addr_is_allowed_for_security(a));
  // A wrong already-paired computer cannot occupy the empty slot.
- s_link_up=true;auth(a);assert(!s_connected && !s_device_slots[2].valid);
- vTaskDelay(10);assert(s_pairing_discoverable && !s_allow_auto_advertise);
- before=starts;start_advertising_if_ready();assert(starts==before);
- assert(ble_hid_enter_pairing_mode()==0);
+ s_advertising=false;s_link_up=true;auth(a);assert(!s_connected && !s_device_slots[2].valid);
+ vTaskDelay(10);assert(s_pairing_discoverable && s_pairing_retry_pending);
+ before=starts;ble_hid_poll();assert(starts==before);
+ vTaskDelay(990);ble_hid_poll();assert(starts==before+1 && !s_pairing_retry_pending);
+ // A host with stale keys can also fail authentication outright.
+ esp_ble_gap_cb_param_t failed={0};s_advertising=false;s_link_up=true;
+ gap_event_handler(ESP_GAP_BLE_AUTH_CMPL_EVT,&failed);
+ vTaskDelay(1000);ble_hid_poll();assert(starts==before+2 && s_pairing_discoverable);
  s_link_up=true;auth(c);assert(s_connected);
  // A user disconnect cancels deferred auto-reconnect after fresh pairing.
  assert(s_filter_pending);
@@ -228,7 +234,7 @@ int main(void){
  assert(ble_hid_switch_device_slot(0)!=0);
  assert(!s_allow_auto_advertise&&!s_advertising);
  assert(s_adv_params.adv_filter_policy==ADV_FILTER_ALLOW_SCAN_ANY_CON_WLST);
- puts("PASS: six pairings, targeted reconnect, late auth, reboot persistence, selective repair, wrong host, fresh-key host relocation, paused rejected pairing, deferred filtering, controller RPA whitelist, 1000 blocked old-host retries, fail-closed privacy, timeout, NVS failure");
+ puts("PASS: six pairings, targeted reconnect, late auth, reboot persistence, selective repair, wrong host, fresh-key host relocation, delayed discovery after pairing rejection, deferred filtering, controller RPA whitelist, 1000 blocked old-host retries, fail-closed privacy, timeout, NVS failure");
 }
 '''
 with tempfile.TemporaryDirectory(prefix="ble_slots_test_") as temp:
