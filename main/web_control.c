@@ -326,7 +326,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
              "<div class='row'><label>Wi-Fi</label><select id='wifi_ssid' name='wifi_ssid'>"
              "<option value='%s'>%s</option></select>"
              "<button class='scan' type='button' onclick='scanWifi()'>扫描</button></div>"
-             "<div class='row'><label>密码</label><input type='text' name='wifi_pass' maxlength='%d' "
+             "<div class='row'><label>密码</label><input readonly data-editable type='text' name='wifi_pass' maxlength='%d' "
              "value='%s' placeholder='开放网络可留空'></div>"
              "<div class='row'><label>开放网络</label><input style='flex:none;width:22px;height:22px' "
              "type='checkbox' name='wifi_clear' value='1'><span class='hint'>清除已保存密码</span></div>"
@@ -343,7 +343,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         device_names_get(i, name, sizeof(name));
         html_attr_escape(escaped, sizeof(escaped), name);
         snprintf(field, sizeof(field),
-                 "<div class='row'><label>设备%u</label><input name='device%u' maxlength='%u' value='%s' placeholder='设备%u'></div>",
+                 "<div class='row'><label>设备%u</label><input readonly data-editable name='device%u' maxlength='%u' value='%s' placeholder='设备%u'></div>",
                  i + 1, i + 1, DEVICE_NAME_CHARS, escaped, i + 1);
         httpd_resp_sendstr_chunk(req, field);
     }
@@ -374,12 +374,12 @@ static esp_err_t root_get_handler(httpd_req_t *req)
                  "<select name='type_%s' onchange='toggleCard(this)'>"
                  "<option value='shortcut'%s>键盘快捷键</option><option value='http'%s>HTTP 请求</option></select></div>"
                  "<div class='shortcut-fields%s'><div class='row'><label>快捷键</label>"
-                 "<input name='%s' maxlength='%d' value='%s' placeholder='ctrl+c'></div></div>"
+                 "<input readonly data-editable name='%s' maxlength='%d' value='%s' placeholder='ctrl+c'></div></div>"
                  "<div class='http-fields%s'><div class='row'><label>方法</label><select name='method_%s'>"
                  "<option value='get'%s>GET</option><option value='post'%s>POST</option></select></div>"
-                 "<div class='row'><label>URL</label><textarea name='url_%s' maxlength='%d' rows='3' "
+                 "<div class='row'><label>URL</label><textarea readonly data-editable name='url_%s' maxlength='%d' rows='3' "
                  "placeholder='https://example.com/api'>%s</textarea></div>"
-                 "<div class='row'><label>POST 数据</label><textarea name='body_%s' maxlength='%d' "
+                 "<div class='row'><label>POST 数据</label><textarea readonly data-editable name='body_%s' maxlength='%d' "
                  "placeholder='{\"key\":\"value\"}'>%s</textarea></div></div></div>",
                  WEB_KEY_LABELS[i], WEB_KEY_IDS[i],
                  config.type == CUSTOM_ACTION_SHORTCUT ? " selected" : "",
@@ -423,6 +423,11 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "c.querySelector('.http-fields').classList.toggle('hidden',!h)}"
         "function showTab(n){const tabs=['wifi','buttons','modes'];if(!tabs.includes(n))n='wifi';tabs.forEach(x=>{document.getElementById('tab_'+x).classList.toggle('active',x===n);"
         "document.getElementById('nav_'+x).classList.toggle('active',x===n)});history.replaceState(null,'','/?tab='+n)}"
+        "document.querySelectorAll('[data-editable]').forEach(e=>{"
+        "const edit=()=>{e.readOnly=false;};"
+        "e.addEventListener('pointerdown',edit);e.addEventListener('click',edit);"
+        "e.addEventListener('keydown',event=>{if(e.readOnly&&event.key==='Enter'){event.preventDefault();edit();}});"
+        "e.addEventListener('blur',()=>{e.readOnly=true;});});"
         "async function scanWifi(){const e=document.getElementById('scan_status'),s=document.getElementById('wifi_ssid');"
         "e.textContent='正在扫描，请稍候…';try{const r=await fetch('/scan');if(!r.ok)throw Error();"
         "const a=await r.json(),old=s.value;s.innerHTML='';"

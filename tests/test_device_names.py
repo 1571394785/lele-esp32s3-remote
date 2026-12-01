@@ -119,6 +119,10 @@ int main(void){
  save_modes_post_handler(&req);fail_commit=false;assert(req.status==500);
  assert(mode_manager_get_visible_modes()==((1<<1)|(1<<6)));
  assert(!root_get_handler(&req));
+ assert(!strstr(page_html,"autofocus"));
+ assert(strstr(page_html,"<input readonly data-editable type='text' name='wifi_pass'"));
+ assert(strstr(page_html,"<input readonly data-editable name='device1'"));
+ assert(strstr(page_html,"<textarea readonly data-editable name='url_"));
  assert(strstr(page_html,"id='nav_modes'")&&strstr(page_html,"action='/save_modes'"));
  assert(strstr(page_html,"name='mode1' value='1' checked")&&strstr(page_html,"name='mode0' value='1'>"));
  assert(strstr(page_html,"action='/save_devices'")&&strstr(page_html,"name='device1'")&&strstr(page_html,"name='device3'"));
