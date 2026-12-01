@@ -7,6 +7,7 @@
 #include <sys/time.h>
 
 #include "custom_mode.h"
+#include "mode_manager.h"
 #include "esp_check.h"
 #include "esp_crt_bundle.h"
 #include "esp_event.h"
@@ -306,6 +307,8 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "textarea{min-height:72px;resize:vertical}.primary,.scan{border:0;border-radius:8px;background:#2e7dff;color:white;font-size:16px}"
         ".primary{width:100%;padding:14px;margin-top:16px}.scan{width:auto;padding:11px 13px;margin:0}"
         ".hint{color:#aaa;font-size:13px;line-height:1.5}.hidden{display:none}"
+        ".mode-choice{display:flex;align-items:center;gap:10px;min-height:42px}"
+        ".mode-choice input{flex:none;width:18px;height:18px;accent-color:#2e7dff}"
         ".tab-page{display:none}.tab-page.active{display:block}.tabbar{position:fixed;left:0;right:0;bottom:0;display:flex;"
         "gap:8px;padding:10px max(12px,env(safe-area-inset-left));background:#181818;border-top:1px solid #333;z-index:10}"
         ".tabbar button{flex:1;padding:12px;border:0;border-radius:9px;background:#292929;color:#aaa;font-size:16px}"
@@ -398,12 +401,27 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "<button class='primary' type='submit'>保存按键设置</button></form>"
         "<p class='hint'>快捷键示例：ctrl+c、shift+a、enter、H e l l o。HTTP 按键会连接上方 Wi-Fi，"
         "发送一次 GET 或 POST 后自动断开；POST 数据按 application/json 发送。支持 http:// 和 https://。</p></section>"
+        "<section id='tab_modes' class='tab-page'><h2>模式显示</h2>"
+        "<form method='post' action='/save_modes'><div class='card'>");
+    uint8_t mode_mask = mode_manager_get_visible_modes();
+    for (uint8_t i = 0; i < MODE_COUNT; i++) {
+        char item[160];
+        snprintf(item, sizeof(item),
+                 "<label class='mode-choice'><input type='checkbox' name='mode%u' value='1'%s>%s</label>",
+                 i, (mode_mask & (1U << i)) ? " checked" : "", mode_manager_name(i));
+        httpd_resp_sendstr_chunk(req, item);
+    }
+    httpd_resp_sendstr_chunk(req,
+        "</div><p class='hint'>勾选要在遥控器模式切换菜单中显示的项目，至少保留一项。</p>"
+        "<input type='hidden' name='submitted' value='1'>"
+        "<button class='primary' type='submit'>保存模式显示</button></form></section>"
         "</main><nav class='tabbar'><button id='nav_wifi' type='button' onclick=\"showTab('wifi')\">Wi-Fi 设置</button>"
-        "<button id='nav_buttons' type='button' onclick=\"showTab('buttons')\">按键设置</button></nav>"
+        "<button id='nav_buttons' type='button' onclick=\"showTab('buttons')\">按键设置</button>"
+        "<button id='nav_modes' type='button' onclick=\"showTab('modes')\">模式显示</button></nav>"
         "<script>function toggleCard(s){const c=s.closest('.key-card'),h=s.value==='http';"
         "c.querySelector('.shortcut-fields').classList.toggle('hidden',h);"
         "c.querySelector('.http-fields').classList.toggle('hidden',!h)}"
-        "function showTab(n){['wifi','buttons'].forEach(x=>{document.getElementById('tab_'+x).classList.toggle('active',x===n);"
+        "function showTab(n){const tabs=['wifi','buttons','modes'];if(!tabs.includes(n))n='wifi';tabs.forEach(x=>{document.getElementById('tab_'+x).classList.toggle('active',x===n);"
         "document.getElementById('nav_'+x).classList.toggle('active',x===n)});history.replaceState(null,'','/?tab='+n)}"
         "async function scanWifi(){const e=document.getElementById('scan_status'),s=document.getElementById('wifi_ssid');"
         "e.textContent='正在扫描，请稍候…';try{const r=await fetch('/scan');if(!r.ok)throw Error();"
@@ -412,7 +430,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "a.forEach(x=>{if(x!==old)s.add(new Option(x,x))});"
         "e.textContent=a.length?'找到 '+a.length+' 个网络，请从下拉框选择':'没有发现网络，请重新扫描';}"
         "catch(x){e.textContent='扫描失败，请重试';}}"
-        "showTab(new URLSearchParams(location.search).get('tab')==='buttons'?'buttons':'wifi');</script></body></html>");
+        "showTab(new URLSearchParams(location.search).get('tab'));</script></body></html>");
     httpd_resp_sendstr_chunk(req, NULL);
     return ESP_OK;
 }
@@ -487,6 +505,36 @@ static esp_err_t send_save_redirect(httpd_req_t *req, const char *tab)
     httpd_resp_set_status(req, "303 See Other");
     httpd_resp_set_hdr(req, "Location", location);
     return httpd_resp_send(req, NULL, 0);
+}
+
+static esp_err_t save_modes_post_handler(httpd_req_t *req)
+{
+    char *body = NULL;
+    esp_err_t ret = receive_post_body(req, &body);
+    if (ret != ESP_OK) return ret;
+
+    uint8_t mask = 0;
+    for (uint8_t i = 0; i < MODE_COUNT; i++) {
+        char key[12];
+        char value[8];
+        snprintf(key, sizeof(key), "mode%u", i);
+        if (find_param(body, key, value, sizeof(value)) && strcmp(value, "1") == 0) {
+            mask |= 1U << i;
+        }
+    }
+    free(body);
+
+    if (mask == 0) {
+        httpd_resp_set_status(req, "400 Bad Request");
+        httpd_resp_set_type(req, "text/plain; charset=utf-8");
+        return httpd_resp_sendstr(req, "请返回并至少勾选一个模式。");
+    }
+    ret = mode_manager_set_visible_modes(mask);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "save visible modes failed: %s", esp_err_to_name(ret));
+        return httpd_resp_send_500(req);
+    }
+    return send_save_redirect(req, "modes");
 }
 
 static esp_err_t save_devices_post_handler(httpd_req_t *req)
@@ -890,6 +938,8 @@ static esp_err_t web_control_start_sync(void)
     httpd_register_uri_handler(s_httpd, &scan);
     httpd_register_uri_handler(s_httpd, &save_wifi);
     httpd_register_uri_handler(s_httpd, &save_buttons);
+    httpd_uri_t save_modes = {.uri = "/save_modes", .method = HTTP_POST, .handler = save_modes_post_handler};
+    httpd_register_uri_handler(s_httpd, &save_modes);
     httpd_register_uri_handler(s_httpd, &all);
 
     s_dns_running = true;
