@@ -99,6 +99,9 @@ void app_main(void)
         return;
     }
 
+    ret = ssd1306_load_brightness();
+    if (ret != ESP_OK) ESP_LOGW(TAG, "OLED brightness load failed: %s", esp_err_to_name(ret));
+
     ret = custom_mode_init();
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "Custom mode init failed: %s", esp_err_to_name(ret));

@@ -11,6 +11,8 @@
 #include "data_collector.h"
 #include "gesture_inference.h"
 #include "temperature_alert.h"
+#include "ssd1306.h"
+#include "esp_log.h"
 #include "nvs_flash.h"
 #include "nvs.h"
 
@@ -39,6 +41,7 @@ typedef enum {
     MENU_PAGE_ABOUT,
     MENU_PAGE_WEB_CONTROL,
     MENU_PAGE_NETWORK_UPDATE,
+    MENU_PAGE_BRIGHTNESS,
     MENU_PAGE_TEMPERATURE_ALERT_CONFIG,
     MENU_PAGE_HID_CONFIRM,
     MENU_PAGE_AIR_MOUSE_CONFIG,
@@ -140,6 +143,7 @@ static const char * const GAME_MENU_ITEMS[] = {
 enum {
     SETTING_PAIR,
     SETTING_NETWORK_UPDATE,
+    SETTING_BRIGHTNESS,
     SETTING_DISCONNECT,
     SETTING_CLEAR_BONDS,
     SETTING_WEB,
@@ -154,6 +158,7 @@ enum {
 static const char * const SETTINGS_MENU_ITEMS[] = {
     [SETTING_PAIR] = "配对模式",
     [SETTING_NETWORK_UPDATE] = "联网更新",
+    [SETTING_BRIGHTNESS] = "屏幕亮度",
     [SETTING_DISCONNECT] = "断开连接",
     [SETTING_CLEAR_BONDS] = "恢复出厂设置",
     [SETTING_WEB] = "网页控制",
@@ -346,6 +351,7 @@ static void fill_view(mode_view_t *view)
         view->show_data_collection = s_menu_page == MENU_PAGE_DATA_COLLECTION;
         view->show_gesture_inference = s_menu_page == MENU_PAGE_GESTURE_INFERENCE;
         view->show_update_progress = false;
+        view->show_brightness = s_menu_page == MENU_PAGE_BRIGHTNESS;
         view->settings_version = NULL;
         view->show_network_update = s_menu_page == MENU_PAGE_NETWORK_UPDATE;
         view->show_devices = s_menu_page == MENU_PAGE_DEVICES;
@@ -434,6 +440,13 @@ static void fill_view(mode_view_t *view)
             }
             break;
         }
+
+        case MENU_PAGE_BRIGHTNESS:
+            view->title = "屏幕亮度";
+            view->item_count = 0;
+            view->brightness = ssd1306_get_brightness();
+            if (view->brightness == OLED_BRIGHTNESS_MIN) view->brightness = 0;
+            break;
 
         case MENU_PAGE_SETTINGS:
             view->title = "设置";
@@ -570,6 +583,7 @@ static void fill_view(mode_view_t *view)
     view->show_gesture_inference = false;
     view->settings_version = NULL;
     view->show_network_update = false;
+    view->show_brightness = false;
     view->show_update_progress = false;
     view->show_devices = false;
     view->blink_selected = false;
@@ -683,6 +697,25 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                     if (key == BUTTON_KEY_UP && s_menu_sel > 0) --s_menu_sel;
                     if (key == BUTTON_KEY_DOWN && s_menu_sel + 1 < catalog->count) ++s_menu_sel;
                 }
+            }
+            s_last_key = key;
+            fill_view(view);
+            return changed;
+        }
+        if (s_menu_page == MENU_PAGE_BRIGHTNESS) {
+            if (key == BUTTON_KEY_FUNC2 && key != s_last_key) {
+                s_menu_page = MENU_PAGE_SETTINGS;
+                s_menu_sel = SETTING_BRIGHTNESS;
+            } else if ((key == BUTTON_KEY_UP || key == BUTTON_KEY_DOWN) &&
+                       (key != s_last_key || now_ms - s_air_adjust_last_ms >= 150)) {
+                int delta = key == BUTTON_KEY_UP ? 5 : -5;
+                uint8_t old = ssd1306_get_brightness();
+                int displayed = old == OLED_BRIGHTNESS_MIN ? 0 : old;
+                esp_err_t ret = ssd1306_set_brightness(displayed + delta);
+                s_air_adjust_last_ms = now_ms;
+                if (ret != ESP_OK) ESP_LOGW("mode_manager", "OLED brightness update failed: %s",
+                                            esp_err_to_name(ret));
+                changed |= ssd1306_get_brightness() != old;
             }
             s_last_key = key;
             fill_view(view);
@@ -882,9 +915,13 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                     app_mouse_set_air_y_sensitivity(100);
                     app_mouse_set_air_accel(0);
                     app_mouse_set_air_wheel_sensitivity(100);
+                    (void)ssd1306_set_brightness(OLED_BRIGHTNESS_DEFAULT);
                     s_last_action = "恢复出厂";
                 } else if (s_menu_sel == SETTING_WEB) {
                     s_menu_page = MENU_PAGE_WEB_CONTROL;
+                    s_menu_sel = 0;
+                } else if (s_menu_sel == SETTING_BRIGHTNESS) {
+                    s_menu_page = MENU_PAGE_BRIGHTNESS;
                     s_menu_sel = 0;
                 } else if (s_menu_sel == SETTING_TEMPERATURE) {
                     s_menu_page = MENU_PAGE_TEMPERATURE_ALERT_CONFIG;

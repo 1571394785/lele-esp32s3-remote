@@ -13,7 +13,14 @@
 #define OLED_WIDTH 128
 #define OLED_HEIGHT 64
 
+#define OLED_BRIGHTNESS_MIN 1
+#define OLED_BRIGHTNESS_DEFAULT 50
+#define OLED_BRIGHTNESS_MAX 100
+
 esp_err_t ssd1306_init(void);
+esp_err_t ssd1306_load_brightness(void);
+uint8_t ssd1306_get_brightness(void);
+esp_err_t ssd1306_set_brightness(int percent);
 i2c_master_bus_handle_t ssd1306_get_i2c_bus(void);
 esp_err_t ssd1306_clear(void);
 esp_err_t ssd1306_draw_text(int page, int col, const char *text);

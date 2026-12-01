@@ -262,6 +262,20 @@ static esp_err_t draw_menu_list(const mode_view_t *view, uint32_t now_ms)
     return ESP_OK;
 }
 
+static esp_err_t draw_percent_bar(uint8_t value, int page, bool large_label)
+{
+    char percent[6];
+    snprintf(percent, sizeof(percent), "%u%%", value);
+    int bar_y = page * 8 + (large_label ? 3 : -2);
+    ESP_RETURN_ON_ERROR(ssd1306_fill_rect(4, bar_y, 90, 10, true), TAG, "draw bar border");
+    ESP_RETURN_ON_ERROR(ssd1306_fill_rect(5, bar_y + 1, 88, 8, false), TAG, "draw bar background");
+    int filled = 88 * value / 100;
+    if (filled > 0) {
+        ESP_RETURN_ON_ERROR(ssd1306_fill_rect(5, bar_y + 1, filled, 8, true), TAG, "draw bar fill");
+    }
+    return large_label ? ssd1306_draw_text16(page, 96, percent) : ssd1306_draw_text(page, 99, percent);
+}
+
 static esp_err_t draw_menu_view(const mode_view_t *view, const char *addr,
                                 uint32_t now_ms, uint32_t *last_status_refresh_ms)
 {
@@ -391,6 +405,9 @@ static esp_err_t draw_menu_view(const mode_view_t *view, const char *addr,
                             TAG, "draw temperature alert operation hint");
         ESP_RETURN_ON_ERROR(ssd1306_draw_text(7, 0, "+/-1C  F2 Back"),
                             TAG, "draw temperature alert back hint");
+    } else if (view->show_brightness) {
+        ESP_RETURN_ON_ERROR(draw_percent_bar(view->brightness, 3, true), TAG, "draw brightness bar");
+        ESP_RETURN_ON_ERROR(ssd1306_draw_text16(6, 0, "上下调节 F2返回"), TAG, "draw brightness controls");
     } else if (view->show_air_mouse_config) {
         ESP_RETURN_ON_ERROR(ssd1306_draw_text16(2, 0, view->line1), TAG, "draw air mouse config values");
         ESP_RETURN_ON_ERROR(ssd1306_draw_text(5, 0, view->line2), TAG, "draw air mouse config hint");
@@ -411,15 +428,7 @@ static esp_err_t draw_menu_view(const mode_view_t *view, const char *addr,
         ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(2, 0, OLED_WIDTH, view->line1, s_device_scroll_step),
                             TAG, "draw update status");
         if (view->show_update_progress) {
-            char percent[6];
-            snprintf(percent, sizeof(percent), "%u%%", view->update_progress);
-            ESP_RETURN_ON_ERROR(ssd1306_fill_rect(4, 38, 90, 10, true), TAG, "draw update bar border");
-            ESP_RETURN_ON_ERROR(ssd1306_fill_rect(5, 39, 88, 8, false), TAG, "draw update bar background");
-            int filled = 88 * view->update_progress / 100;
-            if (filled > 0) {
-                ESP_RETURN_ON_ERROR(ssd1306_fill_rect(5, 39, filled, 8, true), TAG, "draw update progress");
-            }
-            ESP_RETURN_ON_ERROR(ssd1306_draw_text(5, 99, percent), TAG, "draw update percentage");
+            ESP_RETURN_ON_ERROR(draw_percent_bar(view->update_progress, 5, false), TAG, "draw update progress");
             ESP_RETURN_ON_ERROR(ssd1306_draw_text16(6, 0, "请保持供电"), TAG, "draw update power hint");
         } else if (view->line2 != NULL) {
             ESP_RETURN_ON_ERROR(ssd1306_draw_text16(4, 0, view->line2), TAG, "draw update hint");

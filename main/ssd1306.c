@@ -9,6 +9,7 @@
 #include "driver/i2c_master.h"
 #include "esp_check.h"
 #include "esp_log.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "rom/ets_sys.h"
@@ -340,6 +341,65 @@ static void i2c_bus_recover(void)
     ets_delay_us(10);
 }
 
+static uint8_t s_brightness = OLED_BRIGHTNESS_DEFAULT;
+
+static uint8_t brightness_contrast(uint8_t percent)
+{
+    const unsigned min_contrast = 8;
+    const unsigned max_contrast = 127;
+    const unsigned span = OLED_BRIGHTNESS_MAX - OLED_BRIGHTNESS_MIN;
+    const unsigned level = percent - OLED_BRIGHTNESS_MIN;
+    // Blend linear and quadratic mapping to spread usable contrast across the slider.
+    return (uint8_t)(min_contrast + (max_contrast - min_contrast) * level * (level + span) /
+                     (2 * span * span));
+}
+
+static esp_err_t apply_brightness(int percent)
+{
+    if (percent < OLED_BRIGHTNESS_MIN) percent = OLED_BRIGHTNESS_MIN;
+    if (percent > OLED_BRIGHTNESS_MAX) percent = OLED_BRIGHTNESS_MAX;
+    if (percent == s_brightness) return ESP_OK;
+
+    const uint8_t commands[] = {0x81, brightness_contrast((uint8_t)percent)};
+    esp_err_t ret = ssd1306_cmds(commands, sizeof(commands));
+    if (ret == ESP_OK) s_brightness = (uint8_t)percent;
+    return ret;
+}
+
+esp_err_t ssd1306_load_brightness(void)
+{
+    nvs_handle_t handle;
+    esp_err_t ret = nvs_open("remote", NVS_READONLY, &handle);
+    if (ret == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
+    if (ret != ESP_OK) return ret;
+    uint8_t saved = OLED_BRIGHTNESS_DEFAULT;
+    ret = nvs_get_u8(handle, "oled_brightness", &saved);
+    nvs_close(handle);
+    if (ret == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
+    if (ret != ESP_OK) return ret;
+    return apply_brightness(saved);
+}
+
+uint8_t ssd1306_get_brightness(void)
+{
+    return s_brightness;
+}
+
+esp_err_t ssd1306_set_brightness(int percent)
+{
+    uint8_t previous = s_brightness;
+    esp_err_t ret = apply_brightness(percent);
+    if (ret != ESP_OK || previous == s_brightness) return ret;
+
+    nvs_handle_t handle;
+    ret = nvs_open("remote", NVS_READWRITE, &handle);
+    if (ret != ESP_OK) return ret;
+    ret = nvs_set_u8(handle, "oled_brightness", s_brightness);
+    if (ret == ESP_OK) ret = nvs_commit(handle);
+    nvs_close(handle);
+    return ret;
+}
+
 static esp_err_t ssd1306_do_init(void)
 {
     i2c_master_bus_config_t bus_config = {
@@ -369,7 +429,7 @@ static esp_err_t ssd1306_do_init(void)
         0x00,
         0x10,
         0x40,
-        0x81, 0x7F,
+        0x81, brightness_contrast(OLED_BRIGHTNESS_DEFAULT),
         0xA1,
         0xA6,
         0xA8, 0x3F,

@@ -34,6 +34,8 @@ typedef struct {
     const char *settings_version;
     uint8_t settings_version_row;
     bool show_update_progress;
+    bool show_brightness;
+    uint8_t brightness;
     uint8_t update_progress;
     bool show_devices;         // show device slot list
     bool blink_selected;       // blink current selected menu item
