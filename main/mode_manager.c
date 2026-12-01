@@ -137,20 +137,33 @@ static const char * const GAME_MENU_ITEMS[] = {
     "贪吃蛇",
 };
 
-static const char * const SETTINGS_MENU_ITEMS[] = {
-    "断开连接",
-    "配对模式",
-    "恢复出厂设置",
-    "网页控制",
-    "温度提醒",
-    "兼容模式",
-    "飞鼠灵敏度",
-    "滚轮灵敏度",
-    "数据采集",
-    "手势识别",
-    "更新",
+enum {
+    SETTING_PAIR,
+    SETTING_NETWORK_UPDATE,
+    SETTING_DISCONNECT,
+    SETTING_CLEAR_BONDS,
+    SETTING_WEB,
+    SETTING_TEMPERATURE,
+    SETTING_HID,
+    SETTING_AIR_MOUSE,
+    SETTING_AIR_WHEEL,
+    SETTING_DATA_COLLECTION,
+    SETTING_GESTURE,
 };
-#define SETTINGS_NETWORK_UPDATE_INDEX (sizeof(SETTINGS_MENU_ITEMS) / sizeof(SETTINGS_MENU_ITEMS[0]) - 1)
+
+static const char * const SETTINGS_MENU_ITEMS[] = {
+    [SETTING_PAIR] = "配对模式",
+    [SETTING_NETWORK_UPDATE] = "联网更新",
+    [SETTING_DISCONNECT] = "断开连接",
+    [SETTING_CLEAR_BONDS] = "恢复出厂设置",
+    [SETTING_WEB] = "网页控制",
+    [SETTING_TEMPERATURE] = "温度提醒",
+    [SETTING_HID] = "兼容模式",
+    [SETTING_AIR_MOUSE] = "飞鼠灵敏度",
+    [SETTING_AIR_WHEEL] = "滚轮灵敏度",
+    [SETTING_DATA_COLLECTION] = "数据采集",
+    [SETTING_GESTURE] = "手势识别",
+};
 
 static app_mode_t s_mode;
 static bool s_update_confirm;
@@ -425,14 +438,14 @@ static void fill_view(mode_view_t *view)
         case MENU_PAGE_SETTINGS:
             view->title = "设置";
             view->settings_version = firmware_update_current_version();
-            view->settings_version_row = SETTINGS_NETWORK_UPDATE_INDEX;
+            view->settings_version_row = SETTING_NETWORK_UPDATE;
             view->item_count = sizeof(SETTINGS_MENU_ITEMS) / sizeof(SETTINGS_MENU_ITEMS[0]);
             view->show_scrollbar = view->item_count > 3;
             for (uint8_t i = 0; i < view->item_count; i++) {
-                if (i == 4) {
+                if (i == SETTING_TEMPERATURE) {
                     view->items[i] = temperature_alert_is_enabled() ?
                                      "温度提醒 开" : "温度提醒 关";
-                } else if (i == 5) {
+                } else if (i == SETTING_HID) {
                     view->items[i] = ble_hid_is_full_mode() ?
                                      "当前是完全模式" : "当前是兼容模式";
                 } else {
@@ -653,7 +666,7 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                         s_update_confirm = false;
                     } else {
                         s_menu_page = MENU_PAGE_SETTINGS;
-                        s_menu_sel = SETTINGS_NETWORK_UPDATE_INDEX;
+                        s_menu_sel = SETTING_NETWORK_UPDATE;
                     }
                 } else if (key == BUTTON_KEY_FUNC1) {
                     if (listing && !s_update_confirm) {
@@ -695,7 +708,7 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                     changed = true;
                 } else if (key == BUTTON_KEY_FUNC2) {
                     s_menu_page = MENU_PAGE_SETTINGS;
-                    s_menu_sel = 4;
+                    s_menu_sel = SETTING_TEMPERATURE;
                     changed = true;
                 }
             }
@@ -733,7 +746,7 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                     changed = true;
                 } else if (key == BUTTON_KEY_FUNC2) {
                     s_menu_page = MENU_PAGE_SETTINGS;
-                    s_menu_sel = 6;
+                    s_menu_sel = SETTING_AIR_MOUSE;
                     changed = true;
                 }
             }
@@ -757,7 +770,7 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                     changed = true;
                 } else if (key == BUTTON_KEY_FUNC2) {
                     s_menu_page = MENU_PAGE_SETTINGS;
-                    s_menu_sel = 7;
+                    s_menu_sel = SETTING_AIR_WHEEL;
                     changed = true;
                 }
             }
@@ -772,7 +785,7 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                 changed = true;
             } else if (key == BUTTON_KEY_FUNC2 && key != s_last_key) {
                 s_menu_page = MENU_PAGE_SETTINGS;
-                s_menu_sel = 8;
+                s_menu_sel = SETTING_DATA_COLLECTION;
                 changed = true;
             }
             s_last_key = key;
@@ -786,7 +799,7 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                 changed = true;
             } else if (key == BUTTON_KEY_FUNC2 && key != s_last_key) {
                 s_menu_page = MENU_PAGE_SETTINGS;
-                s_menu_sel = 9;
+                s_menu_sel = SETTING_GESTURE;
                 changed = true;
             }
             s_last_key = key;
@@ -840,27 +853,27 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                 s_last_action = GAME_MENU_ITEMS[s_menu_sel];
             } else if (s_menu_page == MENU_PAGE_SETTINGS) {
                 if (action != NULL) {
-                    if (s_menu_sel == 0) {
+                    if (s_menu_sel == SETTING_DISCONNECT) {
                         action->type = MODE_ACTION_DISCONNECT;
-                    } else if (s_menu_sel == 1) {
+                    } else if (s_menu_sel == SETTING_PAIR) {
                         action->type = MODE_ACTION_PAIRING_MODE;
-                    } else if (s_menu_sel == 2) {
+                    } else if (s_menu_sel == SETTING_CLEAR_BONDS) {
                         action->type = MODE_ACTION_CLEAR_BONDS;
-                    } else if (s_menu_sel == 3) {
+                    } else if (s_menu_sel == SETTING_WEB) {
                         action->type = MODE_ACTION_WEB_START;
-                    } else if (s_menu_sel == SETTINGS_NETWORK_UPDATE_INDEX) {
+                    } else if (s_menu_sel == SETTING_NETWORK_UPDATE) {
                         action->type = MODE_ACTION_UPDATE_FETCH;
                     }
                 }
-                if (s_menu_sel == 0) {
+                if (s_menu_sel == SETTING_DISCONNECT) {
                     s_screen = APP_SCREEN_MODE;
                     s_menu_page = MENU_PAGE_ROOT;
                     s_last_action = "已断开";
-                } else if (s_menu_sel == 1) {
+                } else if (s_menu_sel == SETTING_PAIR) {
                     s_screen = APP_SCREEN_MODE;
                     s_menu_page = MENU_PAGE_ROOT;
                     s_last_action = "配对模式";
-                } else if (s_menu_sel == 2) {
+                } else if (s_menu_sel == SETTING_CLEAR_BONDS) {
                     s_screen = APP_SCREEN_MODE;
                     s_menu_page = MENU_PAGE_ROOT;
                     s_mode = APP_MODE_DOUYIN_PC;
@@ -870,28 +883,28 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                     app_mouse_set_air_accel(0);
                     app_mouse_set_air_wheel_sensitivity(100);
                     s_last_action = "恢复出厂";
-                } else if (s_menu_sel == 3) {
+                } else if (s_menu_sel == SETTING_WEB) {
                     s_menu_page = MENU_PAGE_WEB_CONTROL;
                     s_menu_sel = 0;
-                } else if (s_menu_sel == 4) {
+                } else if (s_menu_sel == SETTING_TEMPERATURE) {
                     s_menu_page = MENU_PAGE_TEMPERATURE_ALERT_CONFIG;
                     s_menu_sel = 0;
-                } else if (s_menu_sel == 5) {
+                } else if (s_menu_sel == SETTING_HID) {
                     s_menu_page = MENU_PAGE_HID_CONFIRM;
                     s_menu_sel = 0;
-                } else if (s_menu_sel == 6) {
+                } else if (s_menu_sel == SETTING_AIR_MOUSE) {
                     s_menu_page = MENU_PAGE_AIR_MOUSE_CONFIG;
                     s_menu_sel = 0;
-                } else if (s_menu_sel == 7) {
+                } else if (s_menu_sel == SETTING_AIR_WHEEL) {
                     s_menu_page = MENU_PAGE_AIR_WHEEL_CONFIG;
                     s_menu_sel = 0;
-                } else if (s_menu_sel == 8) {
+                } else if (s_menu_sel == SETTING_DATA_COLLECTION) {
                     s_menu_page = MENU_PAGE_DATA_COLLECTION;
                     s_menu_sel = 0;
-                } else if (s_menu_sel == 9) {
+                } else if (s_menu_sel == SETTING_GESTURE) {
                     s_menu_page = MENU_PAGE_GESTURE_INFERENCE;
                     s_menu_sel = 0;
-                } else if (s_menu_sel == SETTINGS_NETWORK_UPDATE_INDEX) {
+                } else if (s_menu_sel == SETTING_NETWORK_UPDATE) {
                     s_menu_page = MENU_PAGE_NETWORK_UPDATE;
                     s_menu_sel = 0;
                     s_update_confirm = false;
@@ -922,19 +935,19 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                 s_menu_sel = 0;
             } else if (s_menu_page == MENU_PAGE_HID_CONFIRM) {
                 s_menu_page = MENU_PAGE_SETTINGS;
-                s_menu_sel = 5;
+                s_menu_sel = SETTING_HID;
             } else if (s_menu_page == MENU_PAGE_AIR_MOUSE_CONFIG) {
                 s_menu_page = MENU_PAGE_SETTINGS;
-                s_menu_sel = 6;
+                s_menu_sel = SETTING_AIR_MOUSE;
             } else if (s_menu_page == MENU_PAGE_AIR_WHEEL_CONFIG) {
                 s_menu_page = MENU_PAGE_SETTINGS;
-                s_menu_sel = 7;
+                s_menu_sel = SETTING_AIR_WHEEL;
             } else if (s_menu_page == MENU_PAGE_DATA_COLLECTION) {
                 s_menu_page = MENU_PAGE_SETTINGS;
-                s_menu_sel = 8;
+                s_menu_sel = SETTING_DATA_COLLECTION;
             } else if (s_menu_page == MENU_PAGE_GESTURE_INFERENCE) {
                 s_menu_page = MENU_PAGE_SETTINGS;
-                s_menu_sel = 9;
+                s_menu_sel = SETTING_GESTURE;
             } else {
                 s_menu_page = MENU_PAGE_ROOT;
                 s_menu_sel = 0;
