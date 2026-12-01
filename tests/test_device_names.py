@@ -71,7 +71,8 @@ const char*custom_mode_get_wifi_ssid(void){return "Home";}
 const char*custom_mode_get_wifi_password(void){return "";}
 bool custom_mode_get_button_config(button_key_t k,custom_button_config_t*c){(void)k;memset(c,0,sizeof(*c));return true;}
 static uint32_t s_device_scroll_step;
-static int ssd1306_draw_text16_marquee(int page,int col,int width,const char*t,uint32_t step){(void)page;(void)col;(void)width;(void)t;(void)step;return 0;}
+static unsigned marquee_calls;
+static int ssd1306_draw_text16_marquee(int page,int col,int width,const char*t,uint32_t step){(void)page;(void)col;(void)width;(void)t;(void)step;++marquee_calls;return 0;}
 static int invert_page,arrow_page;
 static int ssd1306_draw_text16(int page,int col,const char*t){(void)page;(void)col;(void)t;return 0;}
 static int ssd1306_fill_rect(int x,int y,int w,int h,bool on){assert(x==2&&w>=2&&w<=5&&h==1&&on);arrow_page=(y/16)*2;return 0;}
@@ -153,6 +154,11 @@ int main(void){
  assert(!draw_menu_list(&view,0));assert(invert_page==6&&arrow_page==6);
  view.selected=0;invert_page=-1;
  assert(!draw_menu_list(&view,0));assert(invert_page==-1&&arrow_page==2);
+ view=(mode_view_t){.show_network_update=true,.selected=1,.item_count=2,
+                    .items={"v0.3.0","build-123456-1-abcdef0"}};
+ marquee_calls=0;invert_page=-1;arrow_page=-1;
+ assert(!draw_menu_list(&view,0));
+ assert(marquee_calls==2&&invert_page==4&&arrow_page==-1);
  assert(!device_names_reset());assert(!device_names_init());expect(0,"设备1");expect(1,"设备2");expect(5,"设备6");
  puts("PASS: names survive cold boot, UTF-8/limits, atomic batch save, NVS failures, form decoding/errors, HTML escaping, marquee and active-row inversion");
 }

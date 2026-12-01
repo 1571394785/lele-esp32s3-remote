@@ -74,6 +74,10 @@ typedef struct {
 static custom_http_task_config_t s_custom_http_config;
 
 typedef enum { OTA_IDLE, OTA_BUSY, OTA_FAILED, OTA_READY } web_ota_state_t;
+static atomic_int s_network_update_state;
+static atomic_uchar s_network_update_progress;
+static firmware_catalog_t s_update_catalog;
+
 static atomic_int s_ota_state;
 static atomic_uint s_ota_pin;
 static TickType_t s_ota_retry_after;
@@ -445,7 +449,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "<div class='card'><label for='ota_file'>应用固件（caiji.bin）</label>"
         "<input id='ota_file' type='file' accept='.bin,application/octet-stream'>"
         "<button class='primary' type='button' onclick='uploadFirmware()'>上传并升级</button></div>"
-        "<div class='card'><label for='ota_url'>服务器固件地址（HTTPS）</label>"
+        "<div class='card'><label for='ota_url'>服务器固件地址（HTTP / HTTPS）</label>"
         "<input id='ota_url' type='url' readonly data-editable maxlength='512'>"
         "<p class='hint'>使用已保存的 Wi-Fi，服务器需提供可直接下载的应用固件。</p>"
         "<button class='primary' type='button' onclick='serverFirmware()'>联网升级</button></div>"
@@ -475,7 +479,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "req.onload=()=>{otaPending=false;otaStatus.textContent=req.responseText;};"
         "req.onerror=()=>{otaPending=false;otaStatus.textContent='连接中断，请重新连接热点查看设备状态。';};req.send(file);}"
         "async function serverFirmware(){const url=document.getElementById('ota_url').value.trim();"
-        "if(!url.startsWith('https://')){otaStatus.textContent='请输入 HTTPS 固件地址';return}if(otaPending)return;const pin=otaPin();if(!pin)return;"
+        "if(!url.startsWith('https://')&&!url.startsWith('http://')){otaStatus.textContent='请输入 HTTP 或 HTTPS 固件地址';return}if(otaPending)return;const pin=otaPin();if(!pin)return;"
         "otaPending=true;otaStatus.textContent='正在连接 Wi-Fi…';try{"
         "const result=await fetch('/ota/server',{method:'POST',headers:{'X-OTA-PIN':pin},body:url});"
         "if(!result.ok){otaStatus.textContent=await result.text();return}"
@@ -642,7 +646,7 @@ static void ota_download_task(void *arg)
     if (ret == ESP_OK) {
         EventBits_t bits = xEventGroupWaitBits(s_wifi_events, WIFI_CONNECTED_BIT | WIFI_DISCONNECTED_BIT,
                                               pdTRUE, pdFALSE, pdMS_TO_TICKS(CUSTOM_HTTP_CONNECT_TIMEOUT_MS));
-        ret = (bits & WIFI_CONNECTED_BIT) ? firmware_update_download(update->url) : ESP_ERR_TIMEOUT;
+        ret = (bits & WIFI_CONNECTED_BIT) ? firmware_update_download(update->url, NULL) : ESP_ERR_TIMEOUT;
     }
     free(update);
     if (ret == ESP_OK) {
@@ -658,8 +662,8 @@ static void ota_download_task(void *arg)
 
 static esp_err_t ota_server_handler(httpd_req_t *req)
 {
-    if (req->content_len <= 8 || req->content_len > OTA_URL_MAX) {
-        ota_reply(req, "400 Bad Request", "HTTPS 固件地址长度无效。");
+    if (req->content_len <= 7 || req->content_len > OTA_URL_MAX) {
+        ota_reply(req, "400 Bad Request", "固件地址长度无效。");
         return ESP_FAIL;
     }
     if (!ota_claim(req)) return ESP_FAIL;
@@ -670,14 +674,18 @@ static esp_err_t ota_server_handler(httpd_req_t *req)
         atomic_store(&s_ota_state, OTA_FAILED);
         return ret;
     }
-    size_t authority = strcspn(url + 8, "/?#");
-    if (strlen(url) != req->content_len || strncmp(url, "https://", 8) != 0 ||
-        authority == 0 || memchr(url + 8, '@', authority) != NULL ||
+    size_t scheme_length = 0;
+    if (strncmp(url, "https://", 8) == 0) scheme_length = 8;
+    if (strncmp(url, "http://", 7) == 0) scheme_length = 7;
+    const char *host = url + scheme_length;
+    size_t authority = strcspn(host, "/?#");
+    if (strlen(url) != req->content_len || scheme_length == 0 ||
+        authority == 0 || memchr(host, '@', authority) != NULL ||
         strpbrk(url, " \r\n\t") != NULL ||
         custom_mode_get_wifi_ssid()[0] == '\0' || firmware_update_capacity() == 0) {
         free(url);
         atomic_store(&s_ota_state, OTA_FAILED);
-        return ota_reply(req, "400 Bad Request", "请先保存 Wi-Fi 设置并填写有效的 HTTPS 固件地址。");
+        return ota_reply(req, "400 Bad Request", "请先保存 Wi-Fi 设置并填写有效的 HTTP 或 HTTPS 固件地址。");
     }
     web_ota_request_t *update = calloc(1, sizeof(*update));
     if (update != NULL) {
@@ -694,6 +702,128 @@ static esp_err_t ota_server_handler(httpd_req_t *req)
         return httpd_resp_send_500(req);
     }
     return ota_reply(req, "202 Accepted", "已开始联网更新。");
+}
+
+network_update_state_t web_control_update_state(void)
+{
+    return atomic_load(&s_network_update_state);
+}
+
+uint8_t web_control_update_progress(void)
+{
+    return atomic_load(&s_network_update_progress);
+}
+
+static void set_network_update_progress(uint8_t percent)
+{
+    atomic_store(&s_network_update_progress, percent);
+}
+
+const firmware_catalog_t *web_control_update_catalog(void)
+{
+    return &s_update_catalog;
+}
+
+static bool network_update_busy(void)
+{
+    network_update_state_t state = web_control_update_state();
+    return state == NETWORK_UPDATE_FETCHING || state == NETWORK_UPDATE_INSTALLING ||
+           state == NETWORK_UPDATE_RESTARTING;
+}
+
+typedef struct {
+    wifi_config_t wifi;
+    bool install;
+    char version[FIRMWARE_VERSION_LENGTH + 1];
+} network_update_request_t;
+
+static void network_update_task(void *arg)
+{
+    network_update_request_t *request = arg;
+    bool wifi_running = false;
+    esp_err_t ret = ensure_wifi_ready();
+    if (ret == ESP_OK) ret = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    if (ret == ESP_OK) ret = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (ret == ESP_OK) ret = esp_wifi_set_config(WIFI_IF_STA, &request->wifi);
+    if (ret == ESP_OK) {
+        ret = esp_wifi_start();
+        wifi_running = ret == ESP_OK;
+    }
+    if (ret == ESP_OK) {
+        xEventGroupClearBits(s_wifi_events, WIFI_CONNECTED_BIT | WIFI_DISCONNECTED_BIT);
+        ret = esp_wifi_connect();
+    }
+    if (ret == ESP_OK) {
+        EventBits_t bits = xEventGroupWaitBits(s_wifi_events, WIFI_CONNECTED_BIT | WIFI_DISCONNECTED_BIT,
+                                              pdTRUE, pdFALSE, pdMS_TO_TICKS(CUSTOM_HTTP_CONNECT_TIMEOUT_MS));
+        if (!(bits & WIFI_CONNECTED_BIT)) ret = ESP_ERR_TIMEOUT;
+    }
+
+    network_update_state_t result = NETWORK_UPDATE_WIFI_FAILED;
+    if (ret == ESP_OK) {
+        ret = request->install ? firmware_update_install_version(request->version, set_network_update_progress) :
+                                firmware_update_fetch_catalog(&s_update_catalog);
+        if (ret != ESP_OK) {
+            result = NETWORK_UPDATE_FAILED;
+        } else {
+            result = request->install ? NETWORK_UPDATE_RESTARTING : NETWORK_UPDATE_LIST_READY;
+        }
+    }
+    if (wifi_running) {
+        esp_wifi_disconnect();
+        esp_wifi_stop();
+    }
+    free(request);
+    if (ret != ESP_OK) ESP_LOGW(TAG, "network OTA failed: %s", esp_err_to_name(ret));
+    atomic_store(&s_network_update_state, result);
+    if (result == NETWORK_UPDATE_RESTARTING) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        esp_restart();
+    }
+    vTaskDelete(NULL);
+}
+
+static void start_network_update(const char *version)
+{
+    if (network_update_busy()) return;
+    const char *ssid = custom_mode_get_wifi_ssid();
+    if (ssid[0] == '\0') {
+        atomic_store(&s_network_update_state, NETWORK_UPDATE_NO_WIFI);
+        return;
+    }
+    if (s_wifi_started || s_web_control_task != NULL || s_custom_http_task != NULL) {
+        atomic_store(&s_network_update_state, NETWORK_UPDATE_WIFI_FAILED);
+        return;
+    }
+
+    network_update_request_t *request = calloc(1, sizeof(*request));
+    if (request == NULL) {
+        atomic_store(&s_network_update_state, NETWORK_UPDATE_FAILED);
+        return;
+    }
+    memcpy(request->wifi.sta.ssid, ssid, strlen(ssid));
+    const char *password = custom_mode_get_wifi_password();
+    memcpy(request->wifi.sta.password, password, strlen(password));
+    request->install = version != NULL;
+    if (version != NULL) snprintf(request->version, sizeof(request->version), "%s", version);
+    set_network_update_progress(0);
+    atomic_store(&s_network_update_state, request->install ? NETWORK_UPDATE_INSTALLING : NETWORK_UPDATE_FETCHING);
+    if (xTaskCreate(network_update_task, "network_update", 8192, request, 5, NULL) != pdPASS) {
+        free(request);
+        atomic_store(&s_network_update_state, NETWORK_UPDATE_FAILED);
+    }
+}
+
+void web_control_fetch_updates(void)
+{
+    start_network_update(NULL);
+}
+
+void web_control_install_update(uint8_t selection)
+{
+    if (web_control_update_state() == NETWORK_UPDATE_LIST_READY && selection < s_update_catalog.count) {
+        start_network_update(s_update_catalog.versions[selection]);
+    }
 }
 
 static esp_err_t ota_status_handler(httpd_req_t *req)
@@ -1084,7 +1214,7 @@ finish:
 
 esp_err_t web_control_start_custom_http(button_key_t key)
 {
-    if (s_custom_http_task != NULL || s_wifi_started) {
+    if (s_custom_http_task != NULL || s_wifi_started || network_update_busy()) {
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -1245,6 +1375,7 @@ static esp_err_t schedule_web_control_task(void)
 
 esp_err_t web_control_start(void)
 {
+    if (network_update_busy()) return ESP_OK;
     if (s_custom_http_task != NULL) {
         return ESP_ERR_INVALID_STATE;
     }

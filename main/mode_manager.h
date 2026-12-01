@@ -5,9 +5,10 @@
 
 #include "buttons.h"
 #include "esp_err.h"
+#include "firmware_update.h"
 
 #define MODE_COUNT 7
-#define MENU_ITEM_MAX 10
+#define MENU_ITEM_MAX FIRMWARE_VERSION_LIMIT
 
 typedef enum {
     APP_SCREEN_MODE = 0,
@@ -29,6 +30,9 @@ typedef struct {
     bool show_air_wheel_config; // show air wheel sensitivity editor
     bool show_data_collection; // show serial CSV data collection controls
     bool show_gesture_inference; // show on-device gesture inference controls
+    bool show_network_update;
+    bool show_update_progress;
+    uint8_t update_progress;
     bool show_devices;         // show device slot list
     bool blink_selected;       // blink current selected menu item
     bool is_gamepad_mode;      // current mode is BLE gamepad
@@ -62,6 +66,8 @@ typedef enum {
     MODE_ACTION_GAME_SNAKE,
     MODE_ACTION_WEB_START,
     MODE_ACTION_WEB_STOP,
+    MODE_ACTION_UPDATE_FETCH,
+    MODE_ACTION_UPDATE_INSTALL,
     MODE_ACTION_CUSTOM_SHORTCUT_TAP,
     MODE_ACTION_CUSTOM_SHORTCUT_PRESS,
     MODE_ACTION_CUSTOM_SHORTCUT_RELEASE,

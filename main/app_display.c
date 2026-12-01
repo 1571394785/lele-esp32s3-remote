@@ -221,6 +221,9 @@ static esp_err_t draw_menu_list(const mode_view_t *view, uint32_t now_ms)
         if (view->show_devices) {
             ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(base_page + i * 2, 16, end_col - 16, label, s_device_scroll_step),
                                 TAG, "draw device name pixels");
+        } else if (view->show_network_update) {
+            ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(base_page + i * 2, 0, end_col, label, s_device_scroll_step),
+                                TAG, "draw update version");
         } else {
             ESP_RETURN_ON_ERROR(ssd1306_draw_text16(base_page + i * 2, 0, label), TAG, "draw menu item");
         }
@@ -386,6 +389,26 @@ static esp_err_t draw_menu_view(const mode_view_t *view, const char *addr,
         ESP_RETURN_ON_ERROR(ssd1306_draw_text16(2, 0, view->line1), TAG, "draw gesture inference status");
         ESP_RETURN_ON_ERROR(ssd1306_draw_text(4, 0, view->line2), TAG, "draw gesture inference result");
         ESP_RETURN_ON_ERROR(ssd1306_draw_text(6, 0, "F1 Pause/Resume F2 Exit"), TAG, "draw gesture inference hint");
+    } else if (view->show_network_update && view->item_count == 0) {
+        ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(2, 0, OLED_WIDTH, view->line1, s_device_scroll_step),
+                            TAG, "draw update status");
+        if (view->show_update_progress) {
+            char percent[6];
+            snprintf(percent, sizeof(percent), "%u%%", view->update_progress);
+            ESP_RETURN_ON_ERROR(ssd1306_fill_rect(4, 38, 90, 10, true), TAG, "draw update bar border");
+            ESP_RETURN_ON_ERROR(ssd1306_fill_rect(5, 39, 88, 8, false), TAG, "draw update bar background");
+            int filled = 88 * view->update_progress / 100;
+            if (filled > 0) {
+                ESP_RETURN_ON_ERROR(ssd1306_fill_rect(5, 39, filled, 8, true), TAG, "draw update progress");
+            }
+            ESP_RETURN_ON_ERROR(ssd1306_draw_text(5, 99, percent), TAG, "draw update percentage");
+            ESP_RETURN_ON_ERROR(ssd1306_draw_text16(6, 0, "请保持供电"), TAG, "draw update power hint");
+        } else if (view->line2 != NULL) {
+            ESP_RETURN_ON_ERROR(ssd1306_draw_text16(4, 0, view->line2), TAG, "draw update hint");
+        }
+        if (view->line1 != NULL && strcmp(view->title, "确认安装") == 0) {
+            ESP_RETURN_ON_ERROR(ssd1306_draw_text(6, 0, "F1 Install F2 Back"), TAG, "draw update confirm hint");
+        }
     } else {
         ESP_RETURN_ON_ERROR(draw_menu_list(view, now_ms), TAG, "draw menu list");
     }
@@ -432,13 +455,19 @@ esp_err_t app_display_render_view(const mode_view_t *view, bool connected, const
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (!view->show_devices) s_device_scroll_active = false;
+    if (!view->show_devices && !view->show_network_update) s_device_scroll_active = false;
+    if (view->show_network_update &&
+        (!s_device_scroll_active || strcmp(view->title, s_device_scroll_title) != 0)) {
+        s_device_scroll_step = 0;
+        s_device_scroll_active = true;
+        snprintf(s_device_scroll_title, sizeof(s_device_scroll_title), "%s", view->title);
+    }
     ESP_RETURN_ON_ERROR(ssd1306_clear(), TAG, "clear screen");
 
     if (view->screen == APP_SCREEN_MENU) {
         ESP_RETURN_ON_ERROR(draw_menu_view(view, addr, now_ms, last_status_refresh_ms),
                             TAG, "draw menu view");
-        if ((view->show_gesture_inference || view->show_devices) && last_status_refresh_ms != NULL) {
+        if ((view->show_gesture_inference || view->show_devices || view->show_network_update) && last_status_refresh_ms != NULL) {
             *last_status_refresh_ms = now_ms;
         }
     } else {
@@ -449,6 +478,6 @@ esp_err_t app_display_render_view(const mode_view_t *view, bool connected, const
     }
 
     esp_err_t ret = ssd1306_flush();
-    if (ret == ESP_OK && view->show_devices) ++s_device_scroll_step;
+    if (ret == ESP_OK && (view->show_devices || view->show_network_update)) ++s_device_scroll_step;
     return ret;
 }

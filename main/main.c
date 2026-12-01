@@ -113,7 +113,7 @@ void app_main(void)
 
     mode_manager_init();
 
-    mode_view_t view = {0};
+    static mode_view_t view;
     mode_action_t action = {0};
     mode_manager_update(BUTTON_KEY_NONE, 0, &view, &action);
     ESP_ERROR_CHECK(app_display_render_view(&view, false, NULL, 0, NULL, NULL));
@@ -338,7 +338,7 @@ void app_main(void)
         }
 
         bool status_refresh = view.screen == APP_SCREEN_MENU &&
-                              ((view.show_devices && now_ms - last_status_refresh_ms >= 33) ||
+                              (((view.show_devices || view.show_network_update) && now_ms - last_status_refresh_ms >= 33) ||
                                (view.show_status && now_ms - last_status_refresh_ms >= 100));
         bool gesture_refresh = view.screen == APP_SCREEN_MENU && view.show_gesture_inference &&
                                now_ms - last_status_refresh_ms >= 250;
@@ -350,7 +350,7 @@ void app_main(void)
                                                     &last_status_refresh_ms,
                                                     &last_header_refresh_ms));
 
-            if (!view.show_devices || manager_changed || connected != prev_connected)
+            if ((!view.show_devices && !view.show_network_update) || manager_changed || connected != prev_connected)
                 ESP_LOGI(TAG, "Screen: %s / %s / %s  conn=%s",
                      view.title, view.line1 ? view.line1 : "-",
                      view.line2 ? view.line2 : "-", addr ? addr : "none");
@@ -420,6 +420,10 @@ void app_main(void)
             app_games_start(&game_state, APP_GAME_SNAKE, now_ms);
         } else if (action.type == MODE_ACTION_WEB_START) {
             ESP_ERROR_CHECK(web_control_start());
+        } else if (action.type == MODE_ACTION_UPDATE_FETCH) {
+            web_control_fetch_updates();
+        } else if (action.type == MODE_ACTION_UPDATE_INSTALL) {
+            web_control_install_update((uint8_t)action.value);
         } else if (action.type == MODE_ACTION_WEB_STOP) {
             ESP_ERROR_CHECK(web_control_stop());
         }

@@ -1,5 +1,6 @@
 #include "device_names.h"
 #include "mode_manager.h"
+#include "web_control.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
@@ -36,6 +37,7 @@ typedef enum {
     MENU_PAGE_STATUS,
     MENU_PAGE_ABOUT,
     MENU_PAGE_WEB_CONTROL,
+    MENU_PAGE_NETWORK_UPDATE,
     MENU_PAGE_TEMPERATURE_ALERT_CONFIG,
     MENU_PAGE_HID_CONFIRM,
     MENU_PAGE_AIR_MOUSE_CONFIG,
@@ -144,9 +146,12 @@ static const char * const SETTINGS_MENU_ITEMS[] = {
     "滚轮灵敏度",
     "数据采集",
     "手势识别",
+    "联网更新",
 };
+#define SETTINGS_NETWORK_UPDATE_INDEX (sizeof(SETTINGS_MENU_ITEMS) / sizeof(SETTINGS_MENU_ITEMS[0]) - 1)
 
 static app_mode_t s_mode;
+static bool s_update_confirm;
 static app_screen_t s_screen;
 static menu_page_t s_menu_page;
 static button_key_t s_last_key;
@@ -315,6 +320,8 @@ static void fill_view(mode_view_t *view)
         view->show_air_wheel_config = s_menu_page == MENU_PAGE_AIR_WHEEL_CONFIG;
         view->show_data_collection = s_menu_page == MENU_PAGE_DATA_COLLECTION;
         view->show_gesture_inference = s_menu_page == MENU_PAGE_GESTURE_INFERENCE;
+        view->show_update_progress = false;
+        view->show_network_update = s_menu_page == MENU_PAGE_NETWORK_UPDATE;
         view->show_devices = s_menu_page == MENU_PAGE_DEVICES;
         view->blink_selected = false;
         view->is_gamepad_mode = false;
@@ -363,6 +370,43 @@ static void fill_view(mode_view_t *view)
                 view->items[i] = GAME_MENU_ITEMS[i];
             }
             break;
+
+        case MENU_PAGE_NETWORK_UPDATE: {
+            view->title = "联网更新";
+            view->item_count = 0;
+            network_update_state_t state = web_control_update_state();
+            const firmware_catalog_t *catalog = web_control_update_catalog();
+            if (state == NETWORK_UPDATE_LIST_READY && catalog->count != 0) {
+                if (s_update_confirm) {
+                    view->title = "确认安装";
+                    view->line1 = catalog->versions[s_menu_sel];
+                    view->line2 = "安装后重启";
+                } else {
+                    view->item_count = catalog->count;
+                    view->show_scrollbar = view->item_count > 3;
+                    for (uint8_t i = 0; i < catalog->count; ++i) {
+                        view->items[i] = catalog->versions[i];
+                    }
+                }
+            } else if (state == NETWORK_UPDATE_IDLE || state == NETWORK_UPDATE_FETCHING) {
+                view->line1 = "获取版本中";
+            } else if (state == NETWORK_UPDATE_INSTALLING) {
+                uint8_t written = web_control_update_progress();
+                view->show_update_progress = true;
+                view->update_progress = written < 100 ? written : 99;
+                view->line1 = written == 100 ? "校验固件中" : "联网下载中";
+            } else if (state == NETWORK_UPDATE_RESTARTING) {
+                view->show_update_progress = true;
+                view->update_progress = 100;
+                view->line1 = "完成 即将重启";
+            } else {
+                view->line1 = state == NETWORK_UPDATE_NO_WIFI ? "未保存无线网" :
+                              state == NETWORK_UPDATE_WIFI_FAILED ? "无线网连接失败" :
+                              state == NETWORK_UPDATE_LIST_READY ? "暂无可选版本" : "联网更新失败";
+                view->line2 = "F1重试 F2返回";
+            }
+            break;
+        }
 
         case MENU_PAGE_SETTINGS:
             view->title = "设置";
@@ -495,6 +539,8 @@ static void fill_view(mode_view_t *view)
     view->show_air_wheel_config = false;
     view->show_data_collection = false;
     view->show_gesture_inference = false;
+    view->show_network_update = false;
+    view->show_update_progress = false;
     view->show_devices = false;
     view->blink_selected = false;
     view->is_gamepad_mode = s_mode == APP_MODE_GAMEPAD;
@@ -579,6 +625,37 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
 
     /* ── Menu mode ── */
     if (s_screen == APP_SCREEN_MENU) {
+        if (s_menu_page == MENU_PAGE_NETWORK_UPDATE) {
+            network_update_state_t state = web_control_update_state();
+            const firmware_catalog_t *catalog = web_control_update_catalog();
+            bool listing = state == NETWORK_UPDATE_LIST_READY && catalog->count != 0;
+            if (changed && state != NETWORK_UPDATE_FETCHING &&
+                state != NETWORK_UPDATE_INSTALLING && state != NETWORK_UPDATE_RESTARTING) {
+                if (key == BUTTON_KEY_FUNC2) {
+                    if (s_update_confirm) {
+                        s_update_confirm = false;
+                    } else {
+                        s_menu_page = MENU_PAGE_SETTINGS;
+                        s_menu_sel = SETTINGS_NETWORK_UPDATE_INDEX;
+                    }
+                } else if (key == BUTTON_KEY_FUNC1) {
+                    if (listing && !s_update_confirm) {
+                        s_update_confirm = true;
+                    } else if (action != NULL) {
+                        action->type = listing ? MODE_ACTION_UPDATE_INSTALL : MODE_ACTION_UPDATE_FETCH;
+                        action->value = s_menu_sel;
+                        s_update_confirm = false;
+                        if (!listing) s_menu_sel = 0;
+                    }
+                } else if (listing && !s_update_confirm) {
+                    if (key == BUTTON_KEY_UP && s_menu_sel > 0) --s_menu_sel;
+                    if (key == BUTTON_KEY_DOWN && s_menu_sel + 1 < catalog->count) ++s_menu_sel;
+                }
+            }
+            s_last_key = key;
+            fill_view(view);
+            return changed;
+        }
         if (s_menu_page == MENU_PAGE_TEMPERATURE_ALERT_CONFIG) {
             if (key != s_last_key) {
                 if (key == BUTTON_KEY_FUNC1) {
@@ -752,6 +829,8 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                         action->type = MODE_ACTION_CLEAR_BONDS;
                     } else if (s_menu_sel == 3) {
                         action->type = MODE_ACTION_WEB_START;
+                    } else if (s_menu_sel == SETTINGS_NETWORK_UPDATE_INDEX) {
+                        action->type = MODE_ACTION_UPDATE_FETCH;
                     }
                 }
                 if (s_menu_sel == 0) {
@@ -793,6 +872,10 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                 } else if (s_menu_sel == 9) {
                     s_menu_page = MENU_PAGE_GESTURE_INFERENCE;
                     s_menu_sel = 0;
+                } else if (s_menu_sel == SETTINGS_NETWORK_UPDATE_INDEX) {
+                    s_menu_page = MENU_PAGE_NETWORK_UPDATE;
+                    s_menu_sel = 0;
+                    s_update_confirm = false;
                 }
             } else if (s_menu_page == MENU_PAGE_STATUS) {
                 s_menu_sel = 0;

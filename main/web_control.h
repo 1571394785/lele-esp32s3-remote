@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "buttons.h"
+#include "firmware_update.h"
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -25,6 +26,23 @@ typedef struct {
     int http_status;
     char detail[64];
 } custom_http_status_t;
+
+typedef enum {
+    NETWORK_UPDATE_IDLE = 0,
+    NETWORK_UPDATE_FETCHING,
+    NETWORK_UPDATE_LIST_READY,
+    NETWORK_UPDATE_INSTALLING,
+    NETWORK_UPDATE_RESTARTING,
+    NETWORK_UPDATE_NO_WIFI,
+    NETWORK_UPDATE_WIFI_FAILED,
+    NETWORK_UPDATE_FAILED,
+} network_update_state_t;
+
+network_update_state_t web_control_update_state(void);
+uint8_t web_control_update_progress(void);
+const firmware_catalog_t *web_control_update_catalog(void);
+void web_control_fetch_updates(void);
+void web_control_install_update(uint8_t selection);
 
 esp_err_t web_control_start(void);
 esp_err_t web_control_stop(void);
