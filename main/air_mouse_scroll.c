@@ -4,9 +4,9 @@
 #include <string.h>
 
 #define TILT_MIN_PROJECTION_SQUARED (0.2f * 0.2f)
-#define TILT_DEADZONE_DEGREES 8.0f
-#define TILT_FULL_SPEED_DEGREES 40.0f
-#define TILT_FULL_SPEED_RATE 704.0f  // 40 detents/s at 100% sensitivity
+#define TILT_DEADZONE_DEGREES 30.0f
+#define TILT_FULL_SPEED_DEGREES 55.0f
+#define TILT_FULL_SPEED_RATE 1126.4f  // 64 detents/s at 100% sensitivity
 
 int32_t air_mouse_scroll_tilt_rate(air_mouse_scroll_tilt_t *tilt, const float gravity[3])
 {

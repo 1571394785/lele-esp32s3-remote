@@ -16,23 +16,25 @@ static void test_held_tilt(void)
     air_mouse_scroll_tilt_t tilt = {0};
     air_mouse_scroll_t scroll = {0};
     assert(tilt_rate_at(&tilt, 15.0f) == 0); // Button pressed in a tilted grip.
-    assert(tilt_rate_at(&tilt, 22.0f) == 0); // Near neutral.
-    int32_t mild = tilt_rate_at(&tilt, 30.0f);
-    int32_t steep = tilt_rate_at(&tilt, 55.0f);
-    assert(mild == 154 && steep == 704);
+    assert(tilt_rate_at(&tilt, 44.9f) == 0); // 29.9 degrees from neutral.
+    assert(tilt_rate_at(&tilt, -14.9f) == 0); // Same dead zone in reverse.
+    assert(tilt_rate_at(&tilt, 45.5f) > 0);
+    int32_t mild = tilt_rate_at(&tilt, 50.0f);
+    int32_t steep = tilt_rate_at(&tilt, 70.0f);
+    assert(mild == 225 && steep == 1126);
     assert(tilt_rate_at(&tilt, 75.0f) == steep);
 
     int mild_total = 0;
     int steep_total = 0;
     for (int i = 0; i < 100; ++i) {
-        mild_total += air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, 30.0f), 10, 1);
+        mild_total += air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, 50.0f), 10, 1);
     }
     for (int i = 0; i < 100; ++i) {
-        steep_total += air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, 55.0f), 10, 1);
+        steep_total += air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, 70.0f), 10, 1);
     }
     assert(mild_total > 0 && steep_total > mild_total);
     assert(air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, 15.0f), 10, 120) == 0);
-    assert(air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, 0.0f), 10, 120) < 0);
+    assert(air_mouse_scroll_update(&scroll, tilt_rate_at(&tilt, -20.0f), 10, 120) < 0);
 
     const float vertical_x[] = {1.0f, 0.0f, 0.0f};
     assert(air_mouse_scroll_tilt_rate(&tilt, vertical_x) == 0);
