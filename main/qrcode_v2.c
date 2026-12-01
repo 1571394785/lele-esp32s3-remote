@@ -4,8 +4,8 @@
 #include <stdint.h>
 #include <string.h>
 
-#define QR_DATA_CODEWORDS 34
-#define QR_ECC_CODEWORDS 10
+#define QR_DATA_CODEWORDS 19
+#define QR_ECC_CODEWORDS 7
 #define QR_TOTAL_CODEWORDS (QR_DATA_CODEWORDS + QR_ECC_CODEWORDS)
 
 static uint8_t s_gf_exp[512];
@@ -104,6 +104,28 @@ static void finder(bool m[QR_V2_SIZE][QR_V2_SIZE], bool reserved[QR_V2_SIZE][QR_
     }
 }
 
+static int alnum_value(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'A' && c <= 'Z') {
+        return c - 'A' + 10;
+    }
+    switch (c) {
+    case ' ': return 36;
+    case '$': return 37;
+    case '%': return 38;
+    case '*': return 39;
+    case '+': return 40;
+    case '-': return 41;
+    case '.': return 42;
+    case '/': return 43;
+    case ':': return 44;
+    default: return -1;
+    }
+}
+
 static uint16_t format_bits(int mask)
 {
     uint16_t data = (uint16_t)mask | 0x08U; // Error correction L.
@@ -123,12 +145,14 @@ static void place_format(bool m[QR_V2_SIZE][QR_V2_SIZE], int mask)
         {0, 8}, {1, 8}, {2, 8}, {3, 8}, {4, 8}, {5, 8}, {7, 8}, {8, 8},
         {8, 7}, {8, 5}, {8, 4}, {8, 3}, {8, 2}, {8, 1}, {8, 0},
     };
+    const uint8_t c2[15][2] = {
+        {8, 20}, {8, 19}, {8, 18}, {8, 17}, {8, 16}, {8, 15}, {8, 14},
+        {13, 8}, {14, 8}, {15, 8}, {16, 8}, {17, 8}, {18, 8}, {19, 8}, {20, 8},
+    };
     for (int i = 0; i < 15; i++) {
         // Both coordinate lists run from format bit 14 down to bit 0.
         m[c1[i][1]][c1[i][0]] = ((f >> (14 - i)) & 1U) != 0;
-        bool on = ((f >> (14 - i)) & 1U) != 0;
-        if (i < 7) m[QR_V2_SIZE - 1 - i][8] = on;
-        else m[8][QR_V2_SIZE - 8 + i - 7] = on;
+        m[c2[i][1]][c2[i][0]] = ((f >> (14 - i)) & 1U) != 0;
     }
 }
 
@@ -238,6 +262,12 @@ esp_err_t qrcode_v2_make(const char *text, bool modules[QR_V2_SIZE][QR_V2_SIZE])
     if (len > QR_V2_MAX_BYTES) {
         return ESP_ERR_INVALID_SIZE;
     }
+    for (size_t i = 0; i < len; i++) {
+        if (alnum_value(text[i]) < 0) {
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
+
     gf_init();
 
     uint8_t data[QR_DATA_CODEWORDS] = {0};
@@ -252,10 +282,16 @@ esp_err_t qrcode_v2_make(const char *text, bool modules[QR_V2_SIZE][QR_V2_SIZE])
         } \
     } while (0)
 
-    PUT_BITS(0x4, 4); // Byte mode preserves case in URLs.
-    PUT_BITS(len, 8);
-    for (size_t i = 0; i < len; i++) {
-        PUT_BITS((uint8_t)text[i], 8);
+    PUT_BITS(0x2, 4);
+    PUT_BITS(len, 9);
+    for (size_t i = 0; i < len; i += 2) {
+        int first = alnum_value(text[i]);
+        if (i + 1 < len) {
+            int second = alnum_value(text[i + 1]);
+            PUT_BITS(first * 45 + second, 11);
+        } else {
+            PUT_BITS(first, 6);
+        }
     }
     int remaining = QR_DATA_CODEWORDS * 8 - bit_len;
     PUT_BITS(0, remaining < 4 ? remaining : 4);
@@ -284,13 +320,6 @@ esp_err_t qrcode_v2_make(const char *text, bool modules[QR_V2_SIZE][QR_V2_SIZE])
         set_module(s_base, s_reserved, i, 6, (i & 1) == 0);
         set_module(s_base, s_reserved, 6, i, (i & 1) == 0);
     }
-    // Version 2 adds one alignment pattern at (18, 18).
-    for (int dy = -2; dy <= 2; ++dy) {
-        for (int dx = -2; dx <= 2; ++dx) {
-            bool on = dx == -2 || dx == 2 || dy == -2 || dy == 2 || (dx == 0 && dy == 0);
-            set_module(s_base, s_reserved, 18 + dx, 18 + dy, on);
-        }
-    }
     set_module(s_base, s_reserved, 8, QR_V2_SIZE - 8, true);
     for (int i = 0; i < 9; i++) {
         if (i != 6) {
@@ -314,8 +343,7 @@ esp_err_t qrcode_v2_make(const char *text, bool modules[QR_V2_SIZE][QR_V2_SIZE])
             for (int dx = 0; dx < 2; dx++) {
                 int xx = x - dx;
                 if (!s_reserved[y][xx]) {
-                    s_base[y][xx] = bit < QR_TOTAL_CODEWORDS * 8 &&
-                                     ((codewords[bit / 8] >> (7 - (bit % 8))) & 1U) != 0;
+                    s_base[y][xx] = ((codewords[bit / 8] >> (7 - (bit % 8))) & 1U) != 0;
                     bit++;
                 }
             }

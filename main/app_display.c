@@ -18,7 +18,7 @@ static bool s_device_scroll_active;
 static char s_device_scroll_title[DEVICE_NAME_BYTES + 24];
 
 static const char *TAG = "app_display";
-static const char *ABOUT_QR_URL = "https://aboutme.157139.xyz/";
+static const char *ABOUT_QR_URL = "HTTP://ABOUTME.157139.XYZ";
 
 uint8_t app_display_read_battery_percent(int *battery_mv)
 {
@@ -337,17 +337,15 @@ static esp_err_t draw_menu_view(const mode_view_t *view, const char *addr,
         ESP_RETURN_ON_ERROR(ssd1306_draw_text16(4, 0, "By 乐乐"), TAG, "draw about author");
         ESP_RETURN_ON_ERROR(qrcode_v2_make(ABOUT_QR_URL, qr), TAG, "make about qr");
         const int top_color_band = 16;
-        const int module_size = 1;
-        const int quiet_zone = 4 * module_size;
-        const int qr_size = QR_V2_SIZE * module_size + 2 * quiet_zone;
-        const int qr_x = OLED_WIDTH - qr_size - 4;
-        const int qr_y = top_color_band + (OLED_HEIGHT - top_color_band - qr_size) / 2;
-        ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x, qr_y, qr_size, qr_size, true), TAG, "draw about qr background");
+        const int module_size = 2;
+        const int symbol_size = QR_V2_SIZE * module_size;
+        const int qr_x = OLED_WIDTH - symbol_size - 8;
+        const int qr_y = top_color_band + (OLED_HEIGHT - top_color_band - symbol_size) / 2;
         for (int y = 0; y < QR_V2_SIZE; y++) {
             for (int x = 0; x < QR_V2_SIZE; x++) {
                 if (qr[y][x]) {
-                    ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x + quiet_zone + x * module_size, qr_y + quiet_zone + y * module_size,
-                                                           module_size, module_size, false),
+                    ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x + x * module_size, qr_y + y * module_size,
+                                                          module_size, module_size, true),
                                         TAG, "draw about qr module");
                 }
             }
