@@ -76,6 +76,8 @@ static bool s_scan_rsp_config_done;
 static bool s_allow_auto_advertise;
 static bool s_pairing_discoverable;
 static bool s_pairing_new_keys;
+static volatile bool s_pairing_retry_pending;
+static volatile TickType_t s_pairing_retry_tick;
 static uint8_t s_selected_device_slot;
 static ble_hid_device_slot_t s_device_slots[BLE_HID_DEVICE_SLOT_COUNT];
 static esp_bd_addr_t s_connected_bda;
@@ -611,7 +613,7 @@ static bool addr_is_allowed_for_security(const uint8_t addr[6])
 
 static void start_advertising_if_ready(void)
 {
-    if (s_transition || s_link_up || !s_allow_auto_advertise ||
+    if (s_transition || s_link_up || !s_allow_auto_advertise || s_pairing_retry_pending ||
         !s_adv_config_done || !s_scan_rsp_config_done || s_advertising ||
         s_adv_starting || s_adv_stopping || s_whitelist_busy || s_privacy_busy) return;
     if (!s_pairing_discoverable && !s_device_slots[s_selected_device_slot].valid) return;
@@ -643,6 +645,19 @@ static void battery_notify_task(void *arg)
         }
 
         vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
+static void handle_auth_failure(void)
+{
+    if (s_pairing_discoverable && !s_transition) {
+        // Leave a gap between attempts if an old host keeps reconnecting.
+        s_pairing_retry_tick = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
+        s_pairing_retry_pending = true;
+        ESP_LOGW(TAG, "pairing rejected; discovery will resume");
+    } else {
+        s_allow_auto_advertise = false;
+        ESP_LOGW(TAG, "authentication rejected; advertising paused");
     }
 }
 
@@ -734,10 +749,7 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
             if (!addr_is_allowed_for_security(param->ble_security.auth_cmpl.bd_addr) ||
                 (s_pairing_discoverable && !s_pairing_new_keys &&
                  addr_is_any_slot(param->ble_security.auth_cmpl.bd_addr))) {
-                // Fail closed after one rejected link. Re-advertising here
-                // makes Windows retry indefinitely and repeatedly rebuild HID.
-                s_allow_auto_advertise = false;
-                ESP_LOGW(TAG, "unexpected bonded reconnect; advertising paused until explicit retry");
+                handle_auth_failure();
                 esp_ble_gap_disconnect(param->ble_security.auth_cmpl.bd_addr);
                 break;
             }
@@ -792,9 +804,8 @@ static void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param
                 s_allow_auto_advertise = false;
             }
         } else {
-            s_allow_auto_advertise = false;
+            handle_auth_failure();
             esp_ble_gap_disconnect(param->ble_security.auth_cmpl.bd_addr);
-            ESP_LOGI(TAG, "pairing failed; advertising paused");
         }
         break;
 
@@ -1077,6 +1088,7 @@ esp_err_t ble_hid_disconnect(void)
     s_filter_pending = false;
     s_allow_auto_advertise = false;
     s_pairing_discoverable = false;
+    s_pairing_retry_pending = false;
     ESP_RETURN_ON_ERROR(stop_advertising_now(), TAG, "stop advertising failed");
     if (s_link_up) {
         ESP_RETURN_ON_ERROR(esp_ble_gap_disconnect(s_connected_bda), TAG, "disconnect failed");
@@ -1151,6 +1163,12 @@ esp_err_t ble_hid_connect_selected_device(void)
 
 void ble_hid_poll(void)
 {
+    if (s_pairing_retry_pending && !s_link_up && !s_transition &&
+        tick_reached(xTaskGetTickCount(), s_pairing_retry_tick)) {
+        s_pairing_retry_pending = false;
+        start_advertising_if_ready();
+    }
+
     // Main-loop context serializes this with UI device switches. Never call
     // blocking controller operations from the GAP callback or a second task.
     if (!s_filter_pending || s_link_up || s_transition) return;

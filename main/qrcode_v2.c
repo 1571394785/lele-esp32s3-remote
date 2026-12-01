@@ -52,8 +52,9 @@ static void rs_generator(uint8_t gen[QR_ECC_CODEWORDS + 1])
     for (int i = 0; i < QR_ECC_CODEWORDS; i++) {
         uint8_t next[QR_ECC_CODEWORDS + 1] = {0};
         for (int j = 0; j <= degree; j++) {
-            next[j] ^= gf_mul(gen[j], s_gf_exp[i]);
-            next[j + 1] ^= gen[j];
+            // Keep coefficients highest-degree first, as consumed by rs_ecc().
+            next[j] ^= gen[j];
+            next[j + 1] ^= gf_mul(gen[j], s_gf_exp[i]);
         }
         memcpy(gen, next, sizeof(next));
         degree++;
@@ -149,8 +150,9 @@ static void place_format(bool m[QR_V2_SIZE][QR_V2_SIZE], int mask)
         {13, 8}, {14, 8}, {15, 8}, {16, 8}, {17, 8}, {18, 8}, {19, 8}, {20, 8},
     };
     for (int i = 0; i < 15; i++) {
-        m[c1[i][1]][c1[i][0]] = ((f >> i) & 1U) != 0;
-        m[c2[i][1]][c2[i][0]] = ((f >> i) & 1U) != 0;
+        // Both coordinate lists run from format bit 14 down to bit 0.
+        m[c1[i][1]][c1[i][0]] = ((f >> (14 - i)) & 1U) != 0;
+        m[c2[i][1]][c2[i][0]] = ((f >> (14 - i)) & 1U) != 0;
     }
 }
 

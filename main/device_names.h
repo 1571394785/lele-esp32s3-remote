@@ -2,7 +2,8 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
-#define DEVICE_NAME_COUNT 3
+#include "device_slots.h"
+#define DEVICE_NAME_COUNT DEVICE_SLOT_COUNT
 #define DEVICE_NAME_BYTES 48
 #define DEVICE_NAME_CHARS 16
 esp_err_t device_names_init(void);

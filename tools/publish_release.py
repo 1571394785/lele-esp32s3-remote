@@ -32,6 +32,7 @@ def verify_assets(directory, version, commit):
 def publish(directory, version):
     repository = os.environ["GITHUB_REPOSITORY"]
     commit = os.environ["GITHUB_SHA"]
+    branch = os.environ["GITHUB_REF_NAME"]
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repository) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Invalid workflow repository/commit")
     if not re.fullmatch(r"build-[0-9]+-[0-9]+-[0-9a-f]{7}", version):
@@ -51,10 +52,11 @@ def publish(directory, version):
             return json.loads(body) if body else None
 
     base = "https://api.github.com/repos/" + repository
+    release_name = f"自动编译 {version}" if branch == "main" else f"自动编译 {version} ({branch})"
     release = request(base + "/releases", "POST", {
         "tag_name": version, "target_commitish": commit,
-        "name": f"自动编译 {version}", "draft": True, "prerelease": False,
-        "body": f"源提交：{commit}\n\nESP32-S3 / ESP-IDF v5.4.1。编译与回归测试已通过，"
+        "name": release_name, "draft": True, "prerelease": False,
+        "body": f"源分支：{branch}\n源提交：{commit}\n\nESP32-S3 / ESP-IDF v5.4.1。编译与回归测试已通过，"
                 "不代表已完成实机验证。\n\nfirmware.zip 为可直接烧录的固件包；"
                 "source-and-firmware.zip 为源码与本次新编译固件整包。"
                 "包内附烧录说明、构建信息和 SHA-256 校验；不包含 NVS 或设备配置备份。"})
@@ -67,9 +69,9 @@ def publish(directory, version):
         if asset.get("digest") and asset["digest"] != "sha256:" + hashlib.sha256(data).hexdigest():
             raise RuntimeError(f"Remote checksum mismatch: {path.name}")
     # An older parallel build must not displace the current main commit as Latest.
-    head = request(base + "/commits/main")["sha"]
+    is_latest = branch == "main" and request(base + "/commits/main")["sha"] == commit
     published = request(base + "/releases/" + str(release["id"]), "PATCH",
-                        {"draft": False, "make_latest": "true" if head == commit else "false"})
+                        {"draft": False, "make_latest": "true" if is_latest else "false"})
     print(published["html_url"])
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:

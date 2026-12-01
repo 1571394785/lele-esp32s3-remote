@@ -1,6 +1,7 @@
 #include "device_names.h"
 #include "mode_manager.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 
 #include "app_mouse.h"
@@ -14,6 +15,7 @@
 
 #define NVS_NAMESPACE "remote"
 #define NVS_KEY_MODE  "mode"
+#define NVS_KEY_VISIBLE_MODES "visible_modes"
 
 typedef enum {
     APP_MODE_DOUYIN_PC = 0,
@@ -51,6 +53,56 @@ static const char * const MODE_NAMES[MODE_COUNT] = {
     "手柄模式",
     "鼠标模式",
 };
+
+#define ALL_MODES_MASK ((1U << MODE_COUNT) - 1)
+#define DEFAULT_VISIBLE_MODES (ALL_MODES_MASK & ~((1U << APP_MODE_DOUYIN_IOS) | (1U << APP_MODE_DOUYIN_ANDROID)))
+
+static atomic_uchar s_visible_modes = DEFAULT_VISIBLE_MODES;
+static uint8_t s_menu_mode_mask;
+static app_mode_t s_menu_modes[MODE_COUNT];
+static uint8_t s_menu_mode_count;
+
+static uint8_t mode_menu_index(app_mode_t mode)
+{
+    for (uint8_t i = 0; i < s_menu_mode_count; i++) {
+        if (s_menu_modes[i] == mode) return i;
+    }
+    return 0;
+}
+
+static void rebuild_mode_menu(uint8_t mask)
+{
+    s_menu_mode_count = 0;
+    for (uint8_t mode = 0; mode < MODE_COUNT; mode++) {
+        if (mask & (1U << mode)) s_menu_modes[s_menu_mode_count++] = (app_mode_t)mode;
+    }
+    s_menu_mode_mask = mask;
+}
+
+const char *mode_manager_name(uint8_t mode)
+{
+    return MODE_NAMES[mode];
+}
+
+uint8_t mode_manager_get_visible_modes(void)
+{
+    return atomic_load(&s_visible_modes);
+}
+
+esp_err_t mode_manager_set_visible_modes(uint8_t mask)
+{
+    if (mask == 0 || (mask & ~ALL_MODES_MASK)) return ESP_ERR_INVALID_ARG;
+    if (mask == mode_manager_get_visible_modes()) return ESP_OK;
+
+    nvs_handle_t h;
+    esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (ret != ESP_OK) return ret;
+    ret = nvs_set_u8(h, NVS_KEY_VISIBLE_MODES, mask);
+    if (ret == ESP_OK) ret = nvs_commit(h);
+    nvs_close(h);
+    if (ret == ESP_OK) atomic_store(&s_visible_modes, mask);
+    return ret;
+}
 
 static const char * const MODE_ACTIONS[MODE_COUNT][4] = {
     [APP_MODE_DOUYIN_PC]     = {"方向上", "方向下", "待机", "右键锁定"},
@@ -285,6 +337,7 @@ static void fill_view(mode_view_t *view)
             view->blink_selected = !ble_hid_is_connected();
             view->active_device = ble_hid_get_selected_device_slot();
             view->item_count = BLE_HID_DEVICE_SLOT_COUNT;
+            view->show_scrollbar = view->item_count > 3;
             for (uint8_t i = 0; i < BLE_HID_DEVICE_SLOT_COUNT; ++i) {
                 device_names_get(i, s_device_labels[i], sizeof(s_device_labels[i]));
                 view->items[i] = s_device_labels[i];
@@ -295,10 +348,10 @@ static void fill_view(mode_view_t *view)
 
         case MENU_PAGE_MODES:
             view->title = "模式切换";
-            view->item_count = MODE_COUNT;
+            view->item_count = s_menu_mode_count;
             view->show_scrollbar = view->item_count > 3;
             for (uint8_t i = 0; i < view->item_count; i++) {
-                view->items[i] = MODE_NAMES[i];
+                view->items[i] = MODE_NAMES[s_menu_modes[i]];
             }
             break;
 
@@ -455,8 +508,22 @@ static void fill_view(mode_view_t *view)
     view->item_count = 0;
 }
 
+static void load_visible_modes(void)
+{
+    uint8_t mask = DEFAULT_VISIBLE_MODES;
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
+        (void)nvs_get_u8(h, NVS_KEY_VISIBLE_MODES, &mask);
+        nvs_close(h);
+    }
+    if (mask == 0 || (mask & ~ALL_MODES_MASK)) mask = DEFAULT_VISIBLE_MODES;
+    atomic_store(&s_visible_modes, mask);
+    rebuild_mode_menu(mask);
+}
+
 void mode_manager_init(void)
 {
+    load_visible_modes();
     uint8_t saved = nvs_load_mode();
     if (saved < MODE_COUNT) {
         s_mode = (app_mode_t)saved;
@@ -491,6 +558,17 @@ bool mode_manager_is_douyin_pc_mode(void)
 bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, mode_action_t *action)
 {
     bool changed = key != s_last_key;
+    uint8_t mask = mode_manager_get_visible_modes();
+    if (mask != s_menu_mode_mask) {
+        if (s_screen == APP_SCREEN_MENU && s_menu_page == MENU_PAGE_MODES) {
+            app_mode_t highlighted = s_menu_modes[s_menu_sel];
+            rebuild_mode_menu(mask);
+            s_menu_sel = mode_menu_index(highlighted);
+            changed = true;
+        } else {
+            rebuild_mode_menu(mask);
+        }
+    }
 
     if (action != NULL) {
         action->type = MODE_ACTION_NONE;
@@ -635,7 +713,7 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                 } else {
                     s_menu_page = MENU_PAGE_DEVICES;
                 }
-                s_menu_sel = (s_menu_page == MENU_PAGE_MODES) ? (uint8_t)s_mode :
+                s_menu_sel = (s_menu_page == MENU_PAGE_MODES) ? mode_menu_index(s_mode) :
                              (s_menu_page == MENU_PAGE_DEVICES) ? ble_hid_get_selected_device_slot() : 0;
             } else if (s_menu_page == MENU_PAGE_DEVICES) {
                 if (action != NULL) {
@@ -643,7 +721,7 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                     action->value = s_menu_sel;
                 }
             } else if (s_menu_page == MENU_PAGE_MODES) {
-                s_mode = (app_mode_t)s_menu_sel;
+                s_mode = s_menu_modes[s_menu_sel];
                 s_temporary_mouse = false;
                 nvs_save_mode((uint8_t)s_mode);
                 s_screen = APP_SCREEN_MODE;
@@ -770,7 +848,7 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
             } else if (s_menu_page == MENU_PAGE_DEVICES) {
                 max_sel = BLE_HID_DEVICE_SLOT_COUNT - 1;
             } else if (s_menu_page == MENU_PAGE_MODES) {
-                max_sel = MODE_COUNT - 1;
+                max_sel = s_menu_mode_count - 1;
             } else if (s_menu_page == MENU_PAGE_GAMES) {
                 max_sel = (sizeof(GAME_MENU_ITEMS) / sizeof(GAME_MENU_ITEMS[0])) - 1;
             } else if (s_menu_page == MENU_PAGE_SETTINGS) {
@@ -831,15 +909,12 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
     }
 
     // FUNC1 enters menu in normal modes. Gamepad mode uses FUNC1+FUNC2 long press.
-    if (s_mode != APP_MODE_GAMEPAD && key == BUTTON_KEY_FUNC1 && key != s_last_key) {
+    if (s_mode != APP_MODE_GAMEPAD && !s_temporary_mouse &&
+        key == BUTTON_KEY_FUNC1 && key != s_last_key) {
         if (s_pc_right_held && action != NULL) {
             action->type = MODE_ACTION_KEYBOARD_RELEASE;
             action->value = 0x4F;
             s_pc_right_held = false;
-        }
-        if (s_mode == APP_MODE_MOUSE && s_temporary_mouse) {
-            s_mode = s_temporary_return_mode;
-            s_temporary_mouse = false;
         }
         mode_manager_enter_menu(view);
         changed = true;

@@ -4,12 +4,13 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "device_slots.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define BLE_HID_DEVICE_SLOT_COUNT 3
+#define BLE_HID_DEVICE_SLOT_COUNT DEVICE_SLOT_COUNT
 #define BLE_HID_WHEEL_FEATURE_REPORT_ID 5
 
 typedef struct {

@@ -3,9 +3,10 @@ from pathlib import Path
 import re,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 web=(root/'main/web_control.c').read_text(encoding='utf-8')
+mode=(root/'main/mode_manager.c').read_text(encoding='utf-8')
 display=(root/'main/app_display.c').read_text(encoding='utf-8')
 def extract(source,name):
- m=re.search(r'^static [^\n]+\b'+name+r'\([^;]*?\)\n\{',source,re.M);assert m,name
+ m=re.search(r'^(?:static )?[^\n]+\b'+name+r'\([^;]*?\)\n\{',source,re.M);assert m,name
  i=m.end();depth=1
  while depth:
   depth+=(source[i]=='{')-(source[i]=='}');i+=1
@@ -35,27 +36,34 @@ harness=r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 #include "device_names.c"
 #include "mode_manager.h"
 #include "custom_mode.h"
 #define ESP_ERR_NO_MEM -4
 #define ESP_RETURN_ON_ERROR(expr,...) do{int r=(expr);if(r)return r;}while(0)
 #define ESP_LOGI(...) ((void)0)
+#define ESP_LOGE(...) ((void)0)
 #define OLED_WIDTH 128
 #define TAG "test"
 #define HTTPD_400_BAD_REQUEST 400
 static unsigned char saved[512],pending[512];static size_t saved_len,pending_len;
 static bool fail_set,fail_commit;
-int nvs_open(const char*n,int m,int*h){assert(!strcmp(n,"devnames"));*h=1;return m==0&&!saved_len?ESP_ERR_NVS_NOT_FOUND:0;}
+static uint8_t saved_modes,pending_modes;
+int nvs_get_u8(int h,const char*k,uint8_t*v){assert(h==2&&!strcmp(k,"visible_modes"));if(!saved_modes)return ESP_ERR_NVS_NOT_FOUND;*v=saved_modes;return 0;}
+int nvs_set_u8(int h,const char*k,uint8_t v){assert(h==2&&!strcmp(k,"visible_modes"));if(fail_set)return ESP_FAIL;pending_modes=v;return 0;}
+int nvs_open(const char*n,int m,int*h){if(!strcmp(n,"remote")){*h=2;return 0;}assert(!strcmp(n,"devnames"));*h=1;return m==0&&!saved_len?ESP_ERR_NVS_NOT_FOUND:0;}
 int nvs_get_blob(int h,const char*k,void*d,size_t*n){(void)h;assert(!strcmp(k,"names"));if(!saved_len)return -3;assert(*n>=saved_len);memcpy(d,saved,saved_len);*n=saved_len;return 0;}
 int nvs_set_blob(int h,const char*k,const void*d,size_t n){(void)h;(void)k;if(fail_set)return -1;memcpy(pending,d,n);pending_len=n;return 0;}
-int nvs_commit(int h){(void)h;if(fail_commit)return -1;memcpy(saved,pending,pending_len);saved_len=pending_len;return 0;}
+int nvs_commit(int h){if(fail_commit)return -1;if(h==2){saved_modes=pending_modes;return 0;}memcpy(saved,pending,pending_len);saved_len=pending_len;return 0;}
 void nvs_close(int h){(void)h;}
 typedef struct {const char*body;int status;} httpd_req_t;
 static int receive_post_body(httpd_req_t*r,char**out){*out=malloc(strlen(r->body)+1);strcpy(*out,r->body);return 0;}
 static int httpd_resp_send_err(httpd_req_t*r,int status,const char*m){(void)m;r->status=status;return 0;}
 static int httpd_resp_send_500(httpd_req_t*r){r->status=500;return 0;}
-static int send_save_redirect(httpd_req_t*r,const char*t){assert(!strcmp(t,"wifi"));r->status=303;return 0;}
+static int send_save_redirect(httpd_req_t*r,const char*t){assert(!strcmp(t,"wifi")||!strcmp(t,"modes"));r->status=303;return 0;}
+static int httpd_resp_set_status(httpd_req_t*r,const char*s){r->status=atoi(s);return 0;}
+static int httpd_resp_sendstr(httpd_req_t*r,const char*s){(void)r;(void)s;return 0;}
 static char page_html[40000];
 static int httpd_resp_set_type(httpd_req_t*r,const char*t){(void)r;(void)t;return 0;}
 static int httpd_resp_sendstr_chunk(httpd_req_t*r,const char*t){(void)r;if(t){assert(strlen(page_html)+strlen(t)<sizeof(page_html));strcat(page_html,t);}return 0;}
@@ -73,11 +81,15 @@ static int ssd1306_invert_area(int a,int b,int c,int d){(void)b;(void)c;(void)d;
 tests=r'''
 static void expect(unsigned slot,const char*value){char out[49];device_names_get(slot,out,sizeof(out));assert(!strcmp(out,value));}
 int main(void){
- assert(!device_names_init());expect(0,"设备1");expect(2,"设备3");
- char names[3][49]={" iPhone ","办公电脑","客厅电脑"};
+ assert(!device_names_init());expect(0,"设备1");expect(2,"设备3");expect(5,"设备6");
+ const struct { uint32_t version; char names[3][49]; } legacy = {1, {"旧手机","旧电脑","旧平板"}};
+ memcpy(saved,&legacy,sizeof(legacy));saved_len=sizeof(legacy);
+ assert(!device_names_init());expect(0,"旧手机");expect(1,"旧电脑");expect(2,"旧平板");
+ expect(3,"设备4");expect(4,"设备5");expect(5,"设备6");
+ char names[DEVICE_NAME_COUNT][DEVICE_NAME_BYTES+1]={" iPhone ","办公电脑","客厅电脑"};
  assert(!device_names_save(names));expect(0,"iPhone");
  memset(s_names,0,sizeof(s_names));assert(!device_names_init());expect(1,"办公电脑");
- // Invalid batch or a failed write must retain all three old names.
+ // Invalid batch or a failed write must retain all saved names.
  strcpy(names[1],"bad\nname");assert(device_names_save(names)==ESP_ERR_INVALID_ARG);expect(0,"iPhone");
  strcpy(names[1],"新电脑");fail_commit=true;assert(device_names_save(names)!=0);expect(1,"办公电脑");
  fail_commit=false;assert(!device_names_init());expect(1,"办公电脑");
@@ -86,19 +98,39 @@ int main(void){
  strcpy(names[1],"\xc0\xaf");assert(device_names_save(names)==ESP_ERR_INVALID_ARG);
  strcpy(names[1],"中文中文中文中文中文中文中文中文");assert(!device_names_save(names));
  // URL encoding, all-name save, HTML attribute escaping, and POST validation.
- httpd_req_t req={"device1=iPhone&device2=%E5%8A%9E%E5%85%AC%E7%94%B5%E8%84%91&device3=Alice%27s+PC",0};
- assert(!save_devices_post_handler(&req)&&req.status==303);expect(1,"办公电脑");expect(2,"Alice's PC");
+ httpd_req_t req={"device1=iPhone&device2=%E5%8A%9E%E5%85%AC%E7%94%B5%E8%84%91&device3=Alice%27s+PC&device4=Tablet&device5=&device6=Laptop",0};
+ assert(!save_devices_post_handler(&req)&&req.status==303);expect(1,"办公电脑");expect(2,"Alice's PC");expect(3,"Tablet");expect(4,"设备5");expect(5,"Laptop");
  char escaped[100];html_attr_escape(escaped,sizeof(escaped),"'\"<>&");assert(!strcmp(escaped,"&#39;&quot;&lt;&gt;&amp;"));
  req=(httpd_req_t){"device1=bad&device2=ok",0};save_devices_post_handler(&req);assert(req.status==400);expect(0,"iPhone");
- req=(httpd_req_t){"device1=12345678901234567&device2=ok&device3=ok",0};save_devices_post_handler(&req);assert(req.status==400);expect(0,"iPhone");
- req=(httpd_req_t){"device1=%E5%8A%9E%E5%85%AC&device2=ok&device3=ok",0};fail_commit=true;save_devices_post_handler(&req);fail_commit=false;assert(req.status==500);expect(0,"iPhone");
- memset(s_names,0,sizeof(s_names));assert(!device_names_init());expect(2,"Alice's PC");
+ req=(httpd_req_t){"device1=12345678901234567&device2=ok&device3=ok&device4=ok&device5=ok&device6=ok",0};save_devices_post_handler(&req);assert(req.status==400);expect(0,"iPhone");
+ req=(httpd_req_t){"device1=%E5%8A%9E%E5%85%AC&device2=ok&device3=ok&device4=ok&device5=ok&device6=ok",0};fail_commit=true;save_devices_post_handler(&req);fail_commit=false;assert(req.status==500);expect(0,"iPhone");
+ memset(s_names,0,sizeof(s_names));assert(!device_names_init());expect(2,"Alice's PC");expect(3,"Tablet");expect(4,"设备5");expect(5,"Laptop");
+ load_visible_modes();
+ assert(s_menu_mode_count==5 && s_menu_modes[1]==APP_MODE_MEDIA_CTRL);
+ req=(httpd_req_t){"submitted=1",0};save_modes_post_handler(&req);assert(req.status==400);
+ assert(mode_manager_get_visible_modes()==DEFAULT_VISIBLE_MODES);
+ req=(httpd_req_t){"mode1=1&mode6=1&submitted=1",0};
+ assert(!save_modes_post_handler(&req)&&req.status==303);
+ load_visible_modes();
+ assert(mode_manager_get_visible_modes()==((1<<1)|(1<<6)));
+ assert(s_menu_mode_count==2&&s_menu_modes[0]==APP_MODE_DOUYIN_IOS&&s_menu_modes[1]==APP_MODE_MOUSE);
+ assert(mode_menu_index(APP_MODE_MOUSE)==1&&mode_menu_index(APP_MODE_DOUYIN_PC)==0);
+ req=(httpd_req_t){"mode0=1&submitted=1",0};fail_commit=true;
+ save_modes_post_handler(&req);fail_commit=false;assert(req.status==500);
+ assert(mode_manager_get_visible_modes()==((1<<1)|(1<<6)));
  assert(!root_get_handler(&req));
+ assert(strstr(page_html,"id='nav_modes'")&&strstr(page_html,"action='/save_modes'"));
+ assert(strstr(page_html,"name='mode1' value='1' checked")&&strstr(page_html,"name='mode0' value='1'>"));
  assert(strstr(page_html,"action='/save_devices'")&&strstr(page_html,"name='device1'")&&strstr(page_html,"name='device3'"));
+ for(unsigned i=1;i<=6;++i){
+  char field[20];snprintf(field,sizeof(field),"name='device%u'",i);
+  assert(strstr(page_html,field));
+ }
+ assert(!strstr(page_html,"name='device7'"));
  assert(strstr(page_html,"value='Alice&#39;s PC'"));
  unsigned forms=0;bool in_form=false;
  for(char*p=page_html;*p;++p){if(!strncmp(p,"<form ",6)){assert(!in_form);in_form=true;++forms;}if(!strncmp(p,"</form>",7)){assert(in_form);in_form=false;}}
- assert(forms==3&&!in_form);
+ assert(forms==4&&!in_form);
  mode_view_t view={.show_devices=true,.active_device=0,.selected=2,.item_count=3,.items={"iPhone","电脑","平板"}};
  assert(!draw_menu_list(&view,0));assert(invert_page==2&&arrow_page==6);
  view.active_device=1;assert(!draw_menu_list(&view,0));assert(invert_page==4&&arrow_page==6);
@@ -107,7 +139,15 @@ int main(void){
  assert(!draw_menu_list(&view,1000));assert(invert_page==4);
  view.blink_selected=false;invert_page=-1;
  assert(!draw_menu_list(&view,1500));assert(invert_page==4);
- assert(!device_names_reset());assert(!device_names_init());expect(0,"设备1");expect(1,"设备2");
+ view.item_count=6;view.show_scrollbar=true;
+ view.items[3]="设备4";view.items[4]="设备5";view.items[5]="设备6";
+ view.selected=5;view.active_device=0;invert_page=-1;arrow_page=-1;
+ assert(!draw_menu_list(&view,0));assert(invert_page==-1&&arrow_page==6);
+ view.active_device=5;
+ assert(!draw_menu_list(&view,0));assert(invert_page==6&&arrow_page==6);
+ view.selected=0;invert_page=-1;
+ assert(!draw_menu_list(&view,0));assert(invert_page==-1&&arrow_page==2);
+ assert(!device_names_reset());assert(!device_names_init());expect(0,"设备1");expect(1,"设备2");expect(5,"设备6");
  puts("PASS: names survive cold boot, UTF-8/limits, atomic batch save, NVS failures, form decoding/errors, HTML escaping, marquee and active-row inversion");
 }
 '''
@@ -115,7 +155,9 @@ with tempfile.TemporaryDirectory(prefix='device_names_test_') as d:
  t=Path(d)
  for name,value in headers.items():p=t/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(value)
  constants=web[web.index('static const button_key_t WEB_KEYS[]'):web.index('static int hex_value')]
- funcs=constants+'\n'+'\n'.join(extract(web,n) for n in ['hex_value','url_decode_range','find_param','html_attr_escape','save_devices_post_handler','root_get_handler'])+'\n'+extract(display,'draw_menu_list')
- (t/'test.c').write_text(harness+funcs+tests,encoding='utf-8')
+ funcs=constants+'\n'+'\n'.join(extract(web,n) for n in ['hex_value','url_decode_range','find_param','html_attr_escape','save_devices_post_handler','save_modes_post_handler','root_get_handler'])+'\n'+extract(display,'draw_menu_list')
+ mode_defs=mode[mode.index('#define NVS_NAMESPACE'):mode.index('typedef enum {\n    MENU_PAGE_ROOT')]+mode[mode.index('static const char * const MODE_NAMES'):mode.index('static const char * const MODE_ACTIONS')]
+ mode_defs+=extract(mode,'load_visible_modes')
+ (t/'test.c').write_text(harness+mode_defs+funcs+tests,encoding='utf-8')
  subprocess.run(['gcc','-std=gnu11','-Wall','-Wextra','-Werror','-I',str(t),'-I',str(root/'main'),str(t/'test.c'),'-o',str(t/'test.exe')],check=True)
  subprocess.run([str(t/'test.exe')],check=True)
