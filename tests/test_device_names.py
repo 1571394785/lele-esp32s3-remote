@@ -108,8 +108,19 @@ int main(void){
  req=(httpd_req_t){"device1=12345678901234567&device2=ok&device3=ok&device4=ok&device5=ok&device6=ok",0};save_devices_post_handler(&req);assert(req.status==400);expect(0,"iPhone");
  req=(httpd_req_t){"device1=%E5%8A%9E%E5%85%AC&device2=ok&device3=ok&device4=ok&device5=ok&device6=ok",0};fail_commit=true;save_devices_post_handler(&req);fail_commit=false;assert(req.status==500);expect(0,"iPhone");
  memset(s_names,0,sizeof(s_names));assert(!device_names_init());expect(2,"Alice's PC");expect(3,"Tablet");expect(4,"设备5");expect(5,"Laptop");
+ const button_key_t shared_keys[]={BUTTON_KEY_UP,BUTTON_KEY_DOWN,BUTTON_KEY_LEFT,
+                                  BUTTON_KEY_RIGHT,BUTTON_KEY_FUNC2,BUTTON_KEY_FUNC3};
+ for(size_t i=0;i<sizeof(shared_keys)/sizeof(shared_keys[0]);i++){
+  s_pc_right_held=false;mode_action_t pc=make_action(APP_MODE_DOUYIN_PC,shared_keys[i]);
+  s_pc_right_held=false;mode_action_t ipad=make_action(APP_MODE_DOUYIN_CLASS,shared_keys[i]);
+  assert(pc.type==ipad.type&&pc.value==ipad.value&&pc.modifier==ipad.modifier);
+ }
+ mode_action_t shortcut=make_action(APP_MODE_DOUYIN_CLASS,BUTTON_KEY_FUNC4);
+ assert(shortcut.type==MODE_ACTION_KEYBOARD_KEY&&shortcut.modifier==0x08&&shortcut.value==0x2B);
+ assert(make_action(APP_MODE_DOUYIN_PC,BUTTON_KEY_FUNC4).type==MODE_ACTION_NONE);
  load_visible_modes();
- assert(s_menu_mode_count==5 && s_menu_modes[1]==APP_MODE_MEDIA_CTRL);
+ assert(s_menu_mode_count==6 && s_menu_modes[1]==APP_MODE_MEDIA_CTRL &&
+        s_menu_modes[5]==APP_MODE_DOUYIN_CLASS);
  req=(httpd_req_t){"submitted=1",0};save_modes_post_handler(&req);assert(req.status==400);
  assert(mode_manager_get_visible_modes()==DEFAULT_VISIBLE_MODES);
  req=(httpd_req_t){"mode1=1&mode6=1&submitted=1",0};
@@ -122,6 +133,7 @@ int main(void){
  save_modes_post_handler(&req);fail_commit=false;assert(req.status==500);
  assert(mode_manager_get_visible_modes()==((1<<1)|(1<<6)));
  assert(!root_get_handler(&req));
+ assert(strstr(page_html,"name='mode7'")&&strstr(page_html,"抖音上课摸鱼"));
  assert(!strstr(page_html,"autofocus"));
  assert(strstr(page_html,"id='nav_update'")&&strstr(page_html,"id='ota_pin'"));
  assert(strstr(page_html,"/ota/upload")&&strstr(page_html,"/ota/server")&&strstr(page_html,"X-OTA-PIN"));
@@ -178,7 +190,7 @@ with tempfile.TemporaryDirectory(prefix='device_names_test_') as d:
  constants=web[web.index('static const button_key_t WEB_KEYS[]'):web.index('static int hex_value')]
  funcs=constants+'\n'+'\n'.join(extract(web,n) for n in ['hex_value','url_decode_range','find_param','html_attr_escape','save_devices_post_handler','save_modes_post_handler','root_get_handler'])+'\n'+extract(display,'draw_menu_list')
  mode_defs=mode[mode.index('#define NVS_NAMESPACE'):mode.index('typedef enum {\n    MENU_PAGE_ROOT')]+mode[mode.index('static const char * const MODE_NAMES'):mode.index('static const char * const MODE_ACTIONS')]
- mode_defs+=extract(mode,'load_visible_modes')
+ mode_defs+=extract(mode,'load_visible_modes')+'\nstatic bool s_pc_right_held;\n'+extract(mode,'make_action')
  (t/'test.c').write_text(harness+mode_defs+funcs+tests,encoding='utf-8')
  subprocess.run(['gcc','-std=gnu11','-Wall','-Wextra','-Werror','-I',str(t),'-I',str(root/'main'),str(t/'test.c'),'-o',str(t/'test.exe')],check=True)
  subprocess.run([str(t/'test.exe')],check=True)

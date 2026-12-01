@@ -26,6 +26,7 @@ typedef enum {
     APP_MODE_CUSTOM,
     APP_MODE_GAMEPAD,
     APP_MODE_MOUSE,
+    APP_MODE_DOUYIN_CLASS,
 } app_mode_t;
 
 typedef enum {
@@ -54,6 +55,7 @@ static const char * const MODE_NAMES[MODE_COUNT] = {
     "自定义模式",
     "手柄模式",
     "鼠标模式",
+    "抖音上课摸鱼",
 };
 
 #define ALL_MODES_MASK ((1U << MODE_COUNT) - 1)
@@ -205,6 +207,11 @@ static uint16_t step_u16(uint16_t value, int16_t delta, uint16_t min_value, uint
     return (uint16_t)next;
 }
 
+static bool uses_douyin_pc_controls(app_mode_t mode)
+{
+    return mode == APP_MODE_DOUYIN_PC || mode == APP_MODE_DOUYIN_CLASS;
+}
+
 static const char *action_text(app_mode_t mode, button_key_t key)
 {
     int idx;
@@ -216,7 +223,7 @@ static const char *action_text(app_mode_t mode, button_key_t key)
     case BUTTON_KEY_RIGHT: idx = 3; break;
     default:               idx = 3; break;
     }
-    return MODE_ACTIONS[mode][idx];
+    return MODE_ACTIONS[uses_douyin_pc_controls(mode) ? APP_MODE_DOUYIN_PC : mode][idx];
 }
 
 static mode_action_t make_action(app_mode_t mode, button_key_t key)
@@ -229,6 +236,7 @@ static mode_action_t make_action(app_mode_t mode, button_key_t key)
 
     switch (mode) {
     case APP_MODE_DOUYIN_PC:
+    case APP_MODE_DOUYIN_CLASS:
         if (s_pc_right_held && key != BUTTON_KEY_RIGHT) {
             s_pc_right_held = false;
         }
@@ -247,6 +255,10 @@ static mode_action_t make_action(app_mode_t mode, button_key_t key)
         } else if (key == BUTTON_KEY_FUNC3) {
             a.type = MODE_ACTION_KEYBOARD_KEY;
             a.value = 0x2C; // Keyboard Space
+        } else if (mode == APP_MODE_DOUYIN_CLASS && key == BUTTON_KEY_FUNC4) {
+            a.type = MODE_ACTION_KEYBOARD_KEY;
+            a.modifier = 0x08; // Left GUI / Command
+            a.value = 0x2B; // Tab
         } else if (key == BUTTON_KEY_RIGHT) {
             s_pc_right_held = !s_pc_right_held;
             a.type = s_pc_right_held ? MODE_ACTION_KEYBOARD_PRESS : MODE_ACTION_KEYBOARD_RELEASE;
@@ -522,7 +534,7 @@ static void fill_view(mode_view_t *view)
 
     view->screen = APP_SCREEN_MODE;
     view->title = MODE_NAMES[s_mode];
-    if (s_mode == APP_MODE_DOUYIN_PC) {
+    if (uses_douyin_pc_controls(s_mode)) {
         snprintf(s_gesture_line1, sizeof(s_gesture_line1), "G W%d L%d P%.2f",
                  gesture_inference_sample_count(),
                  gesture_inference_last_label(),
@@ -601,9 +613,9 @@ void mode_manager_enter_menu(mode_view_t *view)
     fill_view(view);
 }
 
-bool mode_manager_is_douyin_pc_mode(void)
+bool mode_manager_uses_douyin_pc_controls(void)
 {
-    return s_screen == APP_SCREEN_MODE && s_mode == APP_MODE_DOUYIN_PC;
+    return s_screen == APP_SCREEN_MODE && uses_douyin_pc_controls(s_mode);
 }
 
 bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, mode_action_t *action)
@@ -1025,13 +1037,13 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
         if (action != NULL) {
             *action = make_action(s_mode, key);
         }
-        if (s_mode == APP_MODE_DOUYIN_PC && key == BUTTON_KEY_RIGHT) {
+        if (uses_douyin_pc_controls(s_mode) && key == BUTTON_KEY_RIGHT) {
             s_last_action = s_pc_right_held ? "右键已锁定" : "右键已解除";
-        } else if (s_mode == APP_MODE_DOUYIN_PC && key == BUTTON_KEY_LEFT) {
+        } else if (uses_douyin_pc_controls(s_mode) && key == BUTTON_KEY_LEFT) {
             s_last_action = "X";
-        } else if (s_mode == APP_MODE_DOUYIN_PC && key == BUTTON_KEY_FUNC2) {
+        } else if (uses_douyin_pc_controls(s_mode) && key == BUTTON_KEY_FUNC2) {
             s_last_action = "H";
-        } else if (s_mode == APP_MODE_DOUYIN_PC && key == BUTTON_KEY_FUNC3) {
+        } else if (uses_douyin_pc_controls(s_mode) && key == BUTTON_KEY_FUNC3) {
             s_last_action = "空格";
         } else if (s_mode == APP_MODE_MOUSE && key == BUTTON_KEY_FUNC4) {
             s_last_action = "左键";

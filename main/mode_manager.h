@@ -7,7 +7,7 @@
 #include "esp_err.h"
 #include "firmware_update.h"
 
-#define MODE_COUNT 7
+#define MODE_COUNT 8
 #define MENU_ITEM_MAX FIRMWARE_VERSION_LIMIT
 
 typedef enum {
@@ -85,7 +85,7 @@ typedef struct {
 void mode_manager_init(void);
 bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, mode_action_t *action);
 void mode_manager_enter_menu(mode_view_t *view);
-bool mode_manager_is_douyin_pc_mode(void);
+bool mode_manager_uses_douyin_pc_controls(void);
 
 const char *mode_manager_name(uint8_t mode);
 uint8_t mode_manager_get_visible_modes(void);

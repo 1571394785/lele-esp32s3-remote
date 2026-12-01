@@ -226,7 +226,7 @@ void app_main(void)
             prev_connected = connected;
         }
 
-        if (mode_manager_is_douyin_pc_mode() && !gesture_inference_is_running()) {
+        if (mode_manager_uses_douyin_pc_controls() && !gesture_inference_is_running()) {
             gesture_inference_start();
             manager_changed = true;
         }
@@ -308,7 +308,7 @@ void app_main(void)
             if (view.screen == APP_SCREEN_MODE &&
                 key == BUTTON_KEY_NONE &&
                 button_mask == 0 &&
-                mode_manager_is_douyin_pc_mode()) {
+                mode_manager_uses_douyin_pc_controls()) {
                 (void)gesture_to_key(now_ms, &key);
             }
             manager_changed = mode_manager_update(key, now_ms, &view, &action);
