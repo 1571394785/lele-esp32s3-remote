@@ -47,6 +47,11 @@ void web_control_install_update(uint8_t selection);
 esp_err_t web_control_start(void);
 esp_err_t web_control_stop(void);
 bool web_control_is_running(void);
+enum {
+    WEB_HEAD_ENTER = 1,
+    WEB_HEAD_RECENTER = 2,
+};
+unsigned web_control_take_head_actions(void);
 unsigned web_control_ota_pin(void);
 esp_err_t web_control_start_custom_http(button_key_t key);
 void web_control_get_custom_http_status(custom_http_status_t *status);

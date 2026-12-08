@@ -16,10 +16,11 @@ static uint16_t gamepad_buttons_from_mask(uint16_t mask)
 
 static uint8_t gamepad_hat_from_mask(uint16_t mask)
 {
-    bool up = (mask & BUTTON_MASK_UP) != 0;
-    bool down = (mask & BUTTON_MASK_DOWN) != 0;
-    bool left = (mask & BUTTON_MASK_LEFT) != 0;
-    bool right = (mask & BUTTON_MASK_RIGHT) != 0;
+    // Rotate the D-pad 90 degrees counterclockwise in gamepad mode.
+    bool up = (mask & BUTTON_MASK_RIGHT) != 0;
+    bool down = (mask & BUTTON_MASK_LEFT) != 0;
+    bool left = (mask & BUTTON_MASK_UP) != 0;
+    bool right = (mask & BUTTON_MASK_DOWN) != 0;
 
     if (up && right && !down && !left) return 1;
     if (down && right && !up && !left) return 3;

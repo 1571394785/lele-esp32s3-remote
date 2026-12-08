@@ -24,6 +24,14 @@ with tempfile.TemporaryDirectory(prefix="air_mouse_test_") as directory:
     ], check=True)
     subprocess.run([str(executable)], check=True)
 
+    subprocess.run([
+        "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+        "-I", str(root / "main"),
+        str(root / "tests/test_head_tracking_pose.c"),
+        str(root / "main/head_tracking_pose.c"), "-lm", "-o", str(executable),
+    ], check=True)
+    subprocess.run([str(executable)], check=True)
+
 subprocess.run([sys.executable, str(root / "tests/test_hid_wheel_descriptor.py")], check=True)
 subprocess.run([sys.executable, str(root / "tests/test_hid_peer_state.py")], check=True)
 

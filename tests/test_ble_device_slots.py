@@ -6,12 +6,14 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "main/ble_hid.c").read_text(encoding="utf-8")
-names = ["slot_key", "load_device_slots", "save_selected_slot", "save_device_slot",
+names = ["slot_key", "load_device_slots", "save_slot_hid_modes", "load_hid_mode",
+         "save_selected_slot", "save_device_slot", "ble_hid_device_slot_is_full_mode",
+         "ble_hid_toggle_device_slot_mode",
          "wait_flag_clear", "stop_advertising_now", "bond_has_irk", "address_matches_bond",
          "get_slot_bond", "address_matches_slot", "selected_filter_identity", "configure_slot_filter",
          "configure_discoverable", "addr_is_any_slot", "addr_is_allowed_for_security",
          "start_advertising_if_ready", "tick_reached", "handle_auth_failure", "gap_event_handler", "ble_hid_disconnect",
-         "ble_hid_select_device_slot", "start_selected_slot", "ble_hid_connect_selected_device",
+         "start_selected_slot", "ble_hid_connect_selected_device",
          "ble_hid_poll", "ble_hid_switch_device_slot", "ble_hid_enter_pairing_mode"]
 
 def extract(name):
@@ -44,6 +46,9 @@ harness = r'''
 #define ESP_RETURN_ON_ERROR(expr, ...) do { int e=(expr); if(e) return e; } while(0)
 #define BLE_HID_DEVICE_NVS_NAMESPACE "bledev"
 #define BLE_HID_DEVICE_NVS_CURRENT "current"
+#define BLE_HID_DEVICE_NVS_FULL_MODE "fullmode"
+#define BLE_HID_DEVICE_NVS_SLOT_MODES "slotmodes"
+#define BLE_HID_PAIR_AFTER_RESTART 0x80
 #define NVS_READONLY 0
 #define NVS_READWRITE 1
 #define pdMS_TO_TICKS(x) (x)
@@ -82,6 +87,12 @@ static uint8_t s_selected_device_slot,s_connected_bda[6];
 static char s_connected_addr[18];
 static ble_hid_device_slot_t s_device_slots[BLE_HID_DEVICE_SLOT_COUNT], stored[BLE_HID_DEVICE_SLOT_COUNT];
 static uint8_t stored_selected;
+static uint8_t stored_modes, legacy_mode, s_slot_hid_modes;
+static bool have_stored_modes, s_full_hid_mode, s_pair_after_restart;
+static unsigned reboots;
+static const uint8_t HID_REPORT_MAP_FULL[] = {1}, HID_REPORT_MAP_COMPAT[] = {0};
+static struct {const uint8_t *data; size_t len;} s_hid_report_maps[1];
+static void app_display_restart_device(void){++reboots;}
 typedef struct { uint8_t bd_addr[6]; struct {unsigned key_mask;struct {uint8_t static_addr[6];uint8_t addr_type;uint8_t irk[16];} pid_key;} bond_key;} esp_ble_bond_dev_t;
 static esp_ble_bond_dev_t mock_bond;
 static bool have_bond,privacy_enabled,privacy_failure;
@@ -98,8 +109,13 @@ static void gap_event_handler(int,esp_ble_gap_cb_param_t*);
 static void start_advertising_if_ready(void);
 static void auth(const uint8_t *addr);
 int nvs_open(const char *name,int mode,int *h) {(void)name;(void)mode;*h=1;return fail_nvs ? -1 : 0;}
-int nvs_get_u8(int h,const char*k,uint8_t*v){(void)h;(void)k;*v=stored_selected;return 0;}
-int nvs_set_u8(int h,const char*k,uint8_t v){(void)h;(void)k;stored_selected=v;return 0;}
+int nvs_get_u8(int h,const char*k,uint8_t*v){(void)h;
+ if(!strcmp(k,"fullmode")){*v=legacy_mode;return 0;}
+ if(!strcmp(k,"slotmodes")){if(!have_stored_modes)return ESP_ERR_NOT_FOUND;*v=stored_modes;return 0;}
+ assert(!strcmp(k,"current"));*v=stored_selected;return 0;}
+int nvs_set_u8(int h,const char*k,uint8_t v){(void)h;
+ if(!strcmp(k,"slotmodes")){stored_modes=v;have_stored_modes=true;return 0;}
+ assert(!strcmp(k,"current"));stored_selected=v;return 0;}
 int nvs_get_blob(int h,const char*k,void*v,size_t*n){(void)h;assert(*n==sizeof(stored[0]));memcpy(v,&stored[k[4]-'0'],*n);return 0;}
 int nvs_set_blob(int h,const char*k,const void*v,size_t n){(void)h;memcpy(&stored[k[4]-'0'],v,n);return 0;}
 int nvs_commit(int h){(void)h;return 0;}
@@ -234,6 +250,24 @@ int main(void){
  assert(ble_hid_switch_device_slot(0)!=0);
  assert(!s_allow_auto_advertise&&!s_advertising);
  assert(s_adv_params.adv_filter_policy==ADV_FILTER_ALLOW_SCAN_ANY_CON_WLST);
+ // Legacy full mode is retained for existing devices, with empty slots compatible.
+ privacy_failure=false;legacy_mode=1;
+ assert(load_hid_mode()==0 && have_stored_modes && s_full_hid_mode);
+ assert(ble_hid_device_slot_is_full_mode(0) && !ble_hid_device_slot_is_full_mode(1));
+ assert(ble_hid_toggle_device_slot_mode(2)==0 && reboots==0 && s_full_hid_mode);
+ before=starts;
+ assert(ble_hid_switch_device_slot(2)==0 && reboots==1 && starts==before && stored_selected==2);
+ load_device_slots();
+ assert(load_hid_mode()==0 && !s_full_hid_mode && !s_pair_after_restart);
+ assert(ble_hid_connect_selected_device()==0 && starts==before+1 && stored[2].valid);
+ assert(ble_hid_switch_device_slot(0)==0 && reboots==2 && starts==before+1);
+ load_device_slots();
+ assert(load_hid_mode()==0 && s_full_hid_mode && s_hid_report_maps[0].data==HID_REPORT_MAP_FULL);
+ assert(ble_hid_switch_device_slot(1)==0 && reboots==3 && starts==before+1);
+ load_device_slots();
+ assert(s_selected_device_slot==1 && s_pair_after_restart && !stored[1].valid);
+ assert(load_hid_mode()==0 && !s_full_hid_mode && s_hid_report_maps[0].data==HID_REPORT_MAP_COMPAT);
+ assert(ble_hid_toggle_device_slot_mode(1)==0 && reboots==4);
  puts("PASS: six pairings, targeted reconnect, late auth, reboot persistence, selective repair, wrong host, fresh-key host relocation, delayed discovery after pairing rejection, deferred filtering, controller RPA whitelist, 1000 blocked old-host retries, fail-closed privacy, timeout, NVS failure");
 }
 '''

@@ -15,6 +15,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gesture_inference.h"
+#include "head_tracking.h"
+#include "esp_system.h"
 #include "mode_manager.h"
 #include "ssd1306.h"
 #include "temperature_alert.h"
@@ -25,6 +27,7 @@ static const char *TAG = "app";
 
 #define GIF_FRAME_INTERVAL_MS 30
 #define TEMP_ALERT_BLINK_MS 250
+#define BOOT_LOGO_MS 750
 
 static const char *custom_http_state_text(custom_http_state_t state)
 {
@@ -66,14 +69,11 @@ void app_main(void)
     // 开机延时 1000ms，让电源电压稳定后再初始化外设
     vTaskDelay(pdMS_TO_TICKS(500));
 
-    esp_err_t ret = ssd1306_init();
+    esp_err_t ret = ssd1306_init(esp_reset_reason() == ESP_RST_SW);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "OLED init failed: %s", esp_err_to_name(ret));
         return;
     }
-
-    ESP_ERROR_CHECK(app_display_show_boot());
-    vTaskDelay(pdMS_TO_TICKS(1500));
 
     ret = battery_adc_init();
     if (ret != ESP_OK) {
@@ -114,11 +114,14 @@ void app_main(void)
     ESP_ERROR_CHECK(data_collector_init());
     ESP_ERROR_CHECK(gesture_inference_init());
 
+    head_tracking_init();
     mode_manager_init();
 
     static mode_view_t view;
     mode_action_t action = {0};
     mode_manager_update(BUTTON_KEY_NONE, 0, &view, &action);
+    ESP_ERROR_CHECK(app_display_show_boot());
+    vTaskDelay(pdMS_TO_TICKS(BOOT_LOGO_MS));
     ESP_ERROR_CHECK(app_display_render_view(&view, false, NULL, 0, NULL, NULL));
     gesture_inference_start();
 
@@ -163,6 +166,7 @@ void app_main(void)
                                 latest_attitude.imu.temp_c10 >
                                     temperature_alert_get_threshold_c10();
         if (over_temperature) {
+            head_tracking_update(false, now_ms, NULL);
             if (key == BUTTON_KEY_FUNC1) {
                 temperature_alert_disable_temporarily();
                 temp_alert_active = false;
@@ -210,6 +214,7 @@ void app_main(void)
         custom_http_status_t custom_http_status;
         web_control_get_custom_http_status(&custom_http_status);
         if (custom_http_status.state != CUSTOM_HTTP_STATE_IDLE) {
+            head_tracking_update(false, now_ms, NULL);
             if (mouse.active) {
                 ESP_ERROR_CHECK(app_mouse_leave(&mouse));
             }
@@ -232,6 +237,11 @@ void app_main(void)
         if (mode_manager_uses_douyin_pc_controls() && !gesture_inference_is_running()) {
             gesture_inference_start();
             manager_changed = true;
+        }
+
+        unsigned head_actions = web_control_take_head_actions();
+        if (head_actions & WEB_HEAD_ENTER) {
+            mode_manager_start_web_head_test(&view);
         }
 
         if (gif_playing) {
@@ -276,6 +286,7 @@ void app_main(void)
         action.key = BUTTON_KEY_NONE;
 
         if (view.screen == APP_SCREEN_MODE && view.is_gamepad_mode) {
+            head_tracking_release_report();
             ESP_ERROR_CHECK(app_gamepad_handle_mode(&gamepad, button_mask, now_ms,
                                                     &view, &manager_changed));
         } else {
@@ -340,12 +351,19 @@ void app_main(void)
             ESP_ERROR_CHECK(app_mouse_leave(&mouse));
         }
 
+        if ((head_actions & WEB_HEAD_RECENTER) && view.is_head_tracking_mode) {
+            head_tracking_key(BUTTON_KEY_FUNC2);
+        }
+        head_tracking_update(view.is_head_tracking_mode && ble_hid_is_full_mode(), now_ms,
+                             have_latest_attitude ? &latest_attitude : NULL);
+
         bool status_refresh = view.screen == APP_SCREEN_MENU &&
                               (((view.show_devices || view.show_network_update || view.settings_version != NULL) && now_ms - last_status_refresh_ms >= 33) ||
                                (view.show_status && now_ms - last_status_refresh_ms >= 100));
         bool gesture_refresh = view.screen == APP_SCREEN_MENU && view.show_gesture_inference &&
                                now_ms - last_status_refresh_ms >= 250;
-        bool header_refresh = view.screen == APP_SCREEN_MODE && now_ms - last_header_refresh_ms >= 1000;
+        bool header_refresh = view.screen == APP_SCREEN_MODE &&
+                              now_ms - last_header_refresh_ms >= (view.is_head_tracking_mode ? 100 : 1000);
 
         if (manager_changed || connected != prev_connected ||
             status_refresh || gesture_refresh || header_refresh) {
@@ -353,7 +371,9 @@ void app_main(void)
                                                     &last_status_refresh_ms,
                                                     &last_header_refresh_ms));
 
-            if ((!view.show_devices && !view.show_network_update && view.settings_version == NULL) || manager_changed || connected != prev_connected)
+            if (manager_changed || connected != prev_connected ||
+                (!view.show_devices && !view.show_network_update && view.settings_version == NULL &&
+                 !view.is_head_tracking_mode))
                 ESP_LOGI(TAG, "Screen: %s / %s / %s  conn=%s",
                      view.title, view.line1 ? view.line1 : "-",
                      view.line2 ? view.line2 : "-", addr ? addr : "none");
@@ -411,8 +431,17 @@ void app_main(void)
             ESP_ERROR_CHECK(device_names_reset());
             ESP_ERROR_CHECK(custom_mode_clear_all());
             ESP_ERROR_CHECK(temperature_alert_reset());
+            ESP_ERROR_CHECK(head_tracking_reset_settings());
+            if (ble_hid_device_slot_is_full_mode(ble_hid_get_selected_device_slot()) != ble_hid_is_full_mode()) {
+                app_display_restart_device();
+            }
         } else if (action.type == MODE_ACTION_HID_MODE_TOGGLE) {
-            ESP_ERROR_CHECK(ble_hid_toggle_hid_mode());
+            esp_err_t ret = ble_hid_toggle_device_slot_mode((uint8_t)action.value);
+            if (ret != ESP_OK) {
+                ESP_LOGE(TAG, "save device mode failed: %s", esp_err_to_name(ret));
+                app_display_render_network_progress("保存失败", "请重试");
+                vTaskDelay(pdMS_TO_TICKS(1000));
+            }
         } else if (action.type == MODE_ACTION_GAME_TETRIS) {
             app_games_start(&game_state, APP_GAME_TETRIS, now_ms);
         } else if (action.type == MODE_ACTION_GAME_SHOOTER) {

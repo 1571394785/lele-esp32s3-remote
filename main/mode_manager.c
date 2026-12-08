@@ -10,6 +10,7 @@
 #include "custom_mode.h"
 #include "data_collector.h"
 #include "gesture_inference.h"
+#include "head_tracking.h"
 #include "temperature_alert.h"
 #include "ssd1306.h"
 #include "esp_log.h"
@@ -29,6 +30,7 @@ typedef enum {
     APP_MODE_GAMEPAD,
     APP_MODE_MOUSE,
     APP_MODE_DOUYIN_CLASS,
+    APP_MODE_ETS2_HEAD,
 } app_mode_t;
 
 typedef enum {
@@ -48,9 +50,10 @@ typedef enum {
     MENU_PAGE_AIR_WHEEL_CONFIG,
     MENU_PAGE_DATA_COLLECTION,
     MENU_PAGE_GESTURE_INFERENCE,
+    MENU_PAGE_HEAD_SETTINGS,
 } menu_page_t;
 
-static const char * const MODE_NAMES[MODE_COUNT] = {
+static const char * const MODE_NAMES[MODE_COUNT + 1] = {
     "抖音电脑版",
     "抖音IOS",
     "抖音安卓",
@@ -59,6 +62,7 @@ static const char * const MODE_NAMES[MODE_COUNT] = {
     "手柄模式",
     "鼠标模式",
     "抖音上课摸鱼",
+    [APP_MODE_ETS2_HEAD] = "ETS2头瞄",
 };
 
 #define ALL_MODES_MASK ((1U << MODE_COUNT) - 1)
@@ -66,7 +70,7 @@ static const char * const MODE_NAMES[MODE_COUNT] = {
 
 static atomic_uchar s_visible_modes = DEFAULT_VISIBLE_MODES;
 static uint8_t s_menu_mode_mask;
-static app_mode_t s_menu_modes[MODE_COUNT];
+static app_mode_t s_menu_modes[MODE_COUNT + 1];
 static uint8_t s_menu_mode_count;
 
 static uint8_t mode_menu_index(app_mode_t mode)
@@ -83,6 +87,8 @@ static void rebuild_mode_menu(uint8_t mask)
     for (uint8_t mode = 0; mode < MODE_COUNT; mode++) {
         if (mask & (1U << mode)) s_menu_modes[s_menu_mode_count++] = (app_mode_t)mode;
     }
+    // Keep ETS2 available on the device while retaining the existing 8-bit visibility mask.
+    s_menu_modes[s_menu_mode_count++] = APP_MODE_ETS2_HEAD;
     s_menu_mode_mask = mask;
 }
 
@@ -131,7 +137,6 @@ static const char * const ROOT_MENU_ITEMS[] = {
 };
 
 static char s_device_labels[BLE_HID_DEVICE_SLOT_COUNT][DEVICE_NAME_BYTES + 1];
-static char s_device_title[DEVICE_NAME_BYTES + 24];
 
 static const char * const GAME_MENU_ITEMS[] = {
     "俄罗斯方块",
@@ -180,6 +185,7 @@ static const char *s_last_action;
 static bool s_pc_right_held;
 static app_mode_t s_temporary_return_mode;
 static bool s_temporary_mouse;
+static bool s_web_head_testing;
 static char s_air_line1[24];
 static char s_air_line2[24];
 static char s_wheel_line1[24];
@@ -356,6 +362,7 @@ static void fill_view(mode_view_t *view)
         view->show_network_update = s_menu_page == MENU_PAGE_NETWORK_UPDATE;
         view->show_devices = s_menu_page == MENU_PAGE_DEVICES;
         view->blink_selected = false;
+        view->is_head_tracking_mode = view->show_web_control && s_web_head_testing;
         view->is_gamepad_mode = false;
         view->is_mouse_mode = false;
         view->is_temporary_mouse = false;
@@ -381,9 +388,20 @@ static void fill_view(mode_view_t *view)
                 device_names_get(i, s_device_labels[i], sizeof(s_device_labels[i]));
                 view->items[i] = s_device_labels[i];
             }
-            snprintf(s_device_title, sizeof(s_device_title), "当前设备:%s", s_device_labels[view->active_device]);
-            view->title = s_device_title;
+            view->title = "设备 F3模式";
             break;
+
+        case MENU_PAGE_HEAD_SETTINGS: {
+            static char labels[HEAD_SETTING_COUNT][24];
+            view->title = "头瞄设置";
+            view->item_count = HEAD_SETTING_COUNT;
+            view->show_scrollbar = true;
+            for (unsigned i = 0; i < HEAD_SETTING_COUNT; ++i) {
+                head_tracking_setting_text(i, labels[i], sizeof(labels[i]));
+                view->items[i] = labels[i];
+            }
+            break;
+        }
 
         case MENU_PAGE_MODES:
             view->title = "模式切换";
@@ -501,8 +519,8 @@ static void fill_view(mode_view_t *view)
         }
 
         case MENU_PAGE_HID_CONFIRM:
-            view->title = ble_hid_is_full_mode() ? "切到兼容模式" : "切到完全模式";
-            view->line1 = "切换会重启";
+            view->title = ble_hid_device_slot_is_full_mode(s_menu_sel) ? "改为兼容模式" : "改为完全模式";
+            view->line1 = s_menu_sel == ble_hid_get_selected_device_slot() ? "当前设备会重启" : "下次连接生效";
             view->line2 = "F1确认 F2取消";
             view->item_count = 0;
             break;
@@ -587,6 +605,7 @@ static void fill_view(mode_view_t *view)
     view->show_update_progress = false;
     view->show_devices = false;
     view->blink_selected = false;
+    view->is_head_tracking_mode = s_mode == APP_MODE_ETS2_HEAD;
     view->is_gamepad_mode = s_mode == APP_MODE_GAMEPAD;
     view->is_mouse_mode = s_mode == APP_MODE_MOUSE;
     view->is_temporary_mouse = s_mode == APP_MODE_MOUSE && s_temporary_mouse;
@@ -615,7 +634,7 @@ void mode_manager_init(void)
 {
     load_visible_modes();
     uint8_t saved = nvs_load_mode();
-    if (saved < MODE_COUNT) {
+    if (saved < MODE_COUNT || saved == APP_MODE_ETS2_HEAD) {
         s_mode = (app_mode_t)saved;
     } else {
         s_mode = APP_MODE_DOUYIN_PC;
@@ -629,6 +648,16 @@ void mode_manager_init(void)
     s_temporary_return_mode = APP_MODE_DOUYIN_PC;
     s_temporary_mouse = false;
     s_air_adjust_last_ms = 0;
+}
+
+void mode_manager_start_web_head_test(mode_view_t *view)
+{
+    if (s_screen != APP_SCREEN_MENU || s_menu_page != MENU_PAGE_WEB_CONTROL) return;
+
+    s_mode = APP_MODE_ETS2_HEAD;
+    s_temporary_mouse = false;
+    s_web_head_testing = true;
+    fill_view(view);
 }
 
 void mode_manager_enter_menu(mode_view_t *view)
@@ -669,6 +698,23 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
 
     /* ── Menu mode ── */
     if (s_screen == APP_SCREEN_MENU) {
+        if (s_menu_page == MENU_PAGE_HEAD_SETTINGS) {
+            if (changed) {
+                if (key == BUTTON_KEY_FUNC2) {
+                    s_screen = APP_SCREEN_MODE;
+                    s_menu_page = MENU_PAGE_ROOT;
+                } else if (key == BUTTON_KEY_UP && s_menu_sel > 0) {
+                    --s_menu_sel;
+                } else if (key == BUTTON_KEY_DOWN && s_menu_sel + 1 < HEAD_SETTING_COUNT) {
+                    ++s_menu_sel;
+                } else if (key == BUTTON_KEY_LEFT || key == BUTTON_KEY_RIGHT) {
+                    head_tracking_adjust(s_menu_sel, key == BUTTON_KEY_RIGHT ? 1 : -1);
+                }
+            }
+            s_last_key = key;
+            fill_view(view);
+            return changed;
+        }
         if (s_menu_page == MENU_PAGE_NETWORK_UPDATE) {
             network_update_state_t state = web_control_update_state();
             const firmware_catalog_t *catalog = web_control_update_catalog();
@@ -918,6 +964,7 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                     (void)ssd1306_set_brightness(OLED_BRIGHTNESS_DEFAULT);
                     s_last_action = "恢复出厂";
                 } else if (s_menu_sel == SETTING_WEB) {
+                    s_web_head_testing = false;
                     s_menu_page = MENU_PAGE_WEB_CONTROL;
                     s_menu_sel = 0;
                 } else if (s_menu_sel == SETTING_BRIGHTNESS) {
@@ -927,8 +974,8 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                     s_menu_page = MENU_PAGE_TEMPERATURE_ALERT_CONFIG;
                     s_menu_sel = 0;
                 } else if (s_menu_sel == SETTING_HID) {
-                    s_menu_page = MENU_PAGE_HID_CONFIRM;
-                    s_menu_sel = 0;
+                    s_menu_page = MENU_PAGE_DEVICES;
+                    s_menu_sel = ble_hid_get_selected_device_slot();
                 } else if (s_menu_sel == SETTING_AIR_MOUSE) {
                     s_menu_page = MENU_PAGE_AIR_MOUSE_CONFIG;
                     s_menu_sel = 0;
@@ -955,10 +1002,9 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
             } else if (s_menu_page == MENU_PAGE_HID_CONFIRM) {
                 if (action != NULL) {
                     action->type = MODE_ACTION_HID_MODE_TOGGLE;
+                    action->value = s_menu_sel;
                 }
-                s_screen = APP_SCREEN_MODE;
-                s_menu_page = MENU_PAGE_ROOT;
-                s_last_action = ble_hid_is_full_mode() ? "兼容模式" : "完全模式";
+                s_menu_page = MENU_PAGE_DEVICES;
             }
             changed = true;
         } else if (key == BUTTON_KEY_FUNC2 && key != s_last_key) {
@@ -968,11 +1014,12 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                 if (action != NULL) {
                     action->type = MODE_ACTION_WEB_STOP;
                 }
+                if (s_web_head_testing) s_screen = APP_SCREEN_MODE;
+                s_web_head_testing = false;
                 s_menu_page = MENU_PAGE_ROOT;
                 s_menu_sel = 0;
             } else if (s_menu_page == MENU_PAGE_HID_CONFIRM) {
-                s_menu_page = MENU_PAGE_SETTINGS;
-                s_menu_sel = SETTING_HID;
+                s_menu_page = MENU_PAGE_DEVICES;
             } else if (s_menu_page == MENU_PAGE_AIR_MOUSE_CONFIG) {
                 s_menu_page = MENU_PAGE_SETTINGS;
                 s_menu_sel = SETTING_AIR_MOUSE;
@@ -990,8 +1037,11 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                 s_menu_sel = 0;
             }
             changed = true;
+        } else if (key == BUTTON_KEY_FUNC3 && key != s_last_key && s_menu_page == MENU_PAGE_DEVICES) {
+            s_menu_page = MENU_PAGE_HID_CONFIRM;
+            changed = true;
         } else if (key == BUTTON_KEY_UP && key != s_last_key) {
-            if (s_menu_sel > 0) s_menu_sel--;
+            if (s_menu_page != MENU_PAGE_HID_CONFIRM && s_menu_sel > 0) s_menu_sel--;
             changed = true;
         } else if (key == BUTTON_KEY_DOWN && key != s_last_key) {
             uint8_t max_sel = 0;
@@ -1071,6 +1121,19 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
         mode_manager_enter_menu(view);
         changed = true;
         s_last_key = key;
+        return changed;
+    }
+
+    if (s_mode == APP_MODE_ETS2_HEAD) {
+        if (changed && key == BUTTON_KEY_FUNC4) {
+            s_screen = APP_SCREEN_MENU;
+            s_menu_page = MENU_PAGE_HEAD_SETTINGS;
+            s_menu_sel = 0;
+        } else if (changed) {
+            head_tracking_key(key);
+        }
+        s_last_key = key;
+        fill_view(view);
         return changed;
     }
 

@@ -17,7 +17,7 @@
 #define OLED_BRIGHTNESS_DEFAULT 50
 #define OLED_BRIGHTNESS_MAX 100
 
-esp_err_t ssd1306_init(void);
+esp_err_t ssd1306_init(bool preserve_frame);
 esp_err_t ssd1306_load_brightness(void);
 uint8_t ssd1306_get_brightness(void);
 esp_err_t ssd1306_set_brightness(int percent);

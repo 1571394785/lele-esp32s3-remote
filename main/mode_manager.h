@@ -39,6 +39,7 @@ typedef struct {
     uint8_t update_progress;
     bool show_devices;         // show device slot list
     bool blink_selected;       // blink current selected menu item
+    bool is_head_tracking_mode;
     bool is_gamepad_mode;      // current mode is BLE gamepad
     bool is_mouse_mode;        // current mode is relative mouse
     bool is_temporary_mouse;   // return to previous mode with F2
@@ -86,6 +87,7 @@ typedef struct {
 
 void mode_manager_init(void);
 bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, mode_action_t *action);
+void mode_manager_start_web_head_test(mode_view_t *view);
 void mode_manager_enter_menu(mode_view_t *view);
 bool mode_manager_uses_douyin_pc_controls(void);
 

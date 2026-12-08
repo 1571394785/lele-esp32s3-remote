@@ -119,15 +119,16 @@ int main(void){
  assert(shortcut.type==MODE_ACTION_KEYBOARD_KEY&&shortcut.modifier==0x08&&shortcut.value==0x2B);
  assert(make_action(APP_MODE_DOUYIN_PC,BUTTON_KEY_FUNC4).type==MODE_ACTION_NONE);
  load_visible_modes();
- assert(s_menu_mode_count==6 && s_menu_modes[1]==APP_MODE_MEDIA_CTRL &&
-        s_menu_modes[5]==APP_MODE_DOUYIN_CLASS);
+ assert(s_menu_mode_count==7 && s_menu_modes[1]==APP_MODE_MEDIA_CTRL &&
+        s_menu_modes[5]==APP_MODE_DOUYIN_CLASS && s_menu_modes[6]==APP_MODE_ETS2_HEAD);
  req=(httpd_req_t){"submitted=1",0};save_modes_post_handler(&req);assert(req.status==400);
  assert(mode_manager_get_visible_modes()==DEFAULT_VISIBLE_MODES);
  req=(httpd_req_t){"mode1=1&mode6=1&submitted=1",0};
  assert(!save_modes_post_handler(&req)&&req.status==303);
  load_visible_modes();
  assert(mode_manager_get_visible_modes()==((1<<1)|(1<<6)));
- assert(s_menu_mode_count==2&&s_menu_modes[0]==APP_MODE_DOUYIN_IOS&&s_menu_modes[1]==APP_MODE_MOUSE);
+ assert(s_menu_mode_count==3 && s_menu_modes[0]==APP_MODE_DOUYIN_IOS &&
+        s_menu_modes[1]==APP_MODE_MOUSE && s_menu_modes[2]==APP_MODE_ETS2_HEAD);
  assert(mode_menu_index(APP_MODE_MOUSE)==1&&mode_menu_index(APP_MODE_DOUYIN_PC)==0);
  req=(httpd_req_t){"mode0=1&submitted=1",0};fail_commit=true;
  save_modes_post_handler(&req);fail_commit=false;assert(req.status==500);

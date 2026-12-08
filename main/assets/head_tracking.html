@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>头瞄调校</title>
+<link rel="stylesheet" href="/portal.css">
+<style>
+:root{color-scheme:dark}
+.axes,.actions,.readings,.checks{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.axes button,.actions button{font-family:inherit;font-size:15px}
+.axes button{flex:1;border:0;border-radius:8px;padding:11px;background:#292929;color:#aaa}
+.axes button[aria-pressed=true]{background:#2e7dff;color:#fff}
+.actions button:disabled{opacity:.55}
+.actions{margin-top:12px}
+.actions .scan{flex:1}
+.status{min-height:1.5em;margin:9px 0}
+canvas{display:block;width:100%;height:clamp(215px,48vw,310px);touch-action:none;margin:8px 0}
+.readings{justify-content:space-between;font-variant-numeric:tabular-nums;margin-bottom:8px}
+.range{display:grid;grid-template-columns:84px minmax(0,1fr) 54px;align-items:center;gap:10px;margin:10px 0}
+input[type=range]{width:100%;margin:0;accent-color:#2e7dff}
+input[type=checkbox]{accent-color:#2e7dff}
+output{text-align:right;font-variant-numeric:tabular-nums}
+.checks{gap:18px;margin-top:14px}
+</style>
+</head>
+<body><main>
+<h1>头瞄调校</h1>
+<p id="connection" class="hint status" role="status">正在进入头瞄模式…</p>
+<section class="card" aria-label="响应曲线">
+<div class="axes">
+<button id="yawTab" aria-pressed="true">左右 Yaw</button>
+<button id="pitchTab" aria-pressed="false">上下 Pitch</button>
+</div>
+<canvas id="curve" aria-label="头部转角与游戏摇杆输出曲线"></canvas>
+<div id="knots"></div>
+<div class="actions">
+<button id="linear" class="scan">线性</button><button id="soft" class="scan">中心柔和</button>
+</div>
+</section>
+<section class="card" aria-label="头瞄参数">
+<div class="readings"><span id="yawReading">Yaw —</span><span id="pitchReading">Pitch —</span></div>
+<div id="settings"></div>
+<div class="checks">
+<label><input id="reverseYaw" type="checkbox"> 左右反向</label>
+<label><input id="reversePitch" type="checkbox"> 上下反向</label>
+</div>
+</section>
+<div class="actions">
+<button id="enter" class="scan">进入头瞄</button><button id="recenter" class="scan">回中</button>
+</div>
+<button id="save" class="primary">保存到设备</button>
+<p id="result" class="hint" role="status">拖动曲线节点可实时试用，保存后断电仍生效。</p>
+</main>
+<nav class="tabbar" aria-label="网页控制">
+  <a href="/?tab=wifi">Wi-Fi 设置</a>
+  <a href="/?tab=buttons">按键配置</a>
+  <a href="/?tab=modes">模式显示</a>
+  <a href="/?tab=update">更新</a>
+  <a id="headTab" href="/head" aria-current="page">头瞄</a>
+</nav>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+byId('headTab').scrollIntoView({block:'nearest',inline:'nearest'});
+const canvas = byId('curve');
+const ctx = canvas.getContext('2d');
+const result = byId('result');
+let config, live, axis = 'yaw', drag = -1, timer, previewBusy = false, dirty = false;
+let path = Promise.resolve();
+const controls = [];
+const knots = [];
+
+function request(op, snapshot) {
+  const body = JSON.stringify(snapshot ? {...snapshot, op} : {op});
+  const run = path.catch(() => {}).then(async () => {
+    const response = await fetch('/head/control', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body
+    });
+    if (!response.ok) throw new Error(await response.text());
+  });
+  path = run;
+  return run;
+}
+
+function schedulePreview() {
+  if (timer || previewBusy || !dirty) return;
+  timer = setTimeout(async () => {
+    timer = null;
+    dirty = false;
+    previewBusy = true;
+    try {
+      await request('preview', config);
+    } catch (error) {
+      showError(error);
+    } finally {
+      previewBusy = false;
+      schedulePreview();
+    }
+  }, 75);
+}
+
+function markPreview() {
+  dirty = true;
+  result.textContent = '正在预览，点「保存到设备」后断电仍生效。';
+  schedulePreview();
+}
+
+function showError(error) {
+  result.textContent = error.message || '连接中断，请检查遥控器热点。';
+}
+
+function addRange(parent, name, min, max, step, update) {
+  const label = document.createElement('label');
+  label.className = 'range';
+  const title = document.createElement('span');
+  title.textContent = name;
+  const input = document.createElement('input');
+  Object.assign(input, {type:'range', min, max, step});
+  const output = document.createElement('output');
+  label.append(title, input, output);
+  input.addEventListener('input', () => update(Number(input.value)));
+  parent.append(label);
+  return {input, output};
+}
+
+const parameterSpecs = [
+  {index:0, name:'左右范围', min:5, max:90, step:1, scale:1, unit:'°'},
+  {index:1, name:'上下范围', min:5, max:90, step:1, scale:1, unit:'°'},
+  {index:4, name:'中心死区', min:0, max:3, step:.1, scale:10, unit:'°'},
+  {index:5, name:'滤波时间', min:0, max:200, step:10, scale:1, unit:' ms'},
+];
+for (const spec of parameterSpecs) {
+  controls.push(addRange(byId('settings'), spec.name, spec.min, spec.max, spec.step, value => {
+    if (!config) return;
+    config.values[spec.index] = Math.round(value * spec.scale);
+    renderControls();
+    markPreview();
+  }));
+}
+for (let i = 0; i < 3; ++i) {
+  knots.push(addRange(byId('knots'), '转头 ' + ((i + 1) * 25) + '%', 0, 100, 1, value => setPoint(i, value)));
+}
+
+function points() { return config[axis + 'Curve']; }
+
+function setPoint(i, value) {
+  if (!config) return;
+  const curve = points();
+  const clipped = Math.min(curve[i + 1] ?? 100, Math.max(curve[i - 1] ?? 0, Math.round(value)));
+  if (clipped === curve[i]) return;
+  curve[i] = clipped;
+  renderControls();
+  markPreview();
+}
+
+function renderControls() {
+  if (!config) return;
+  parameterSpecs.forEach((spec, i) => {
+    const value = config.values[spec.index] / spec.scale;
+    controls[i].input.value = value;
+    controls[i].output.value = value + spec.unit;
+  });
+  points().forEach((value, i, curve) => {
+    knots[i].input.min = curve[i - 1] ?? 0;
+    knots[i].input.max = curve[i + 1] ?? 100;
+    knots[i].input.value = value;
+    knots[i].output.value = value + '%';
+  });
+  byId('reverseYaw').checked = !!config.values[2];
+  byId('reversePitch').checked = !!config.values[3];
+  draw();
+}
+
+function scaleForCanvas() {
+  const box = canvas.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  const width = Math.round(box.width * ratio);
+  const height = Math.round(box.height * ratio);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  return {box, left:40, top:16, width:box.width-54, height:box.height-53};
+}
+
+function slope(a,b) { return a && b ? 2*a*b/(a+b) : 0; }
+
+function outputAt(curve, x) {
+  const v = [0,...curve,100];
+  const i = Math.min(3, Math.floor(x * 4));
+  const t = x*4-i;
+  const d = v[i+1]-v[i];
+  const m0 = i === 0 ? d : slope(v[i]-v[i-1],d);
+  const m1 = i === 3 ? d : slope(d,v[i+2]-v[i+1]);
+  return v[i] + t*(m0+t*(3*d-2*m0-m1+t*(m0+m1-2*d)));
+}
+
+function draw() {
+  const {box, left, top, width, height} = scaleForCanvas();
+  if (width <= 0 || height <= 0) return;
+  const x = v => left + width * v;
+  const y = v => top + height * (1-v/100);
+  ctx.clearRect(0,0,box.width,box.height);
+  ctx.font = '11px system-ui';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#aaa';
+  for (let i=0;i<=4;i++) {
+    const u = i/4;
+    ctx.strokeStyle = '#333';
+    ctx.beginPath();
+    ctx.moveTo(left,y(100*u)); ctx.lineTo(x(1),y(100*u));
+    ctx.moveTo(x(u),top); ctx.lineTo(x(u),y(0));
+    ctx.stroke();
+    ctx.textAlign = 'right'; ctx.fillText(i*25+'%',left-5,y(100*u)+4);
+    ctx.textAlign = 'center'; ctx.fillText(i*25+'%',x(u),y(0)+14);
+  }
+  ctx.fillText('有效头部转角',x(.5),y(0)+30);
+  ctx.textAlign = 'left'; ctx.fillText('摇杆输出',left,top-5);
+  if (!config) return;
+  const curve = points();
+  ctx.beginPath();
+  for (let i=0;i<=80;i++) {
+    const u = i/80;
+    if (i===0) ctx.moveTo(x(u),y(outputAt(curve,u)));
+    else ctx.lineTo(x(u),y(outputAt(curve,u)));
+  }
+  ctx.lineWidth = 2.5; ctx.strokeStyle = '#5c97ff'; ctx.stroke();
+  for (let i=0;i<curve.length;i++) {
+    ctx.beginPath();ctx.arc(x((i+1)/4),y(curve[i]),6,0,Math.PI*2);
+    ctx.fillStyle='#5c97ff';ctx.fill();
+  }
+  if (live?.ready && live.active && !live.paused) {
+    const range = config.values[axis==='yaw'?0:1];
+    const deadzone = config.values[4]/10;
+    const input = Math.min(1,Math.max(0,(Math.abs(live[axis])-deadzone)/(range-deadzone)));
+    const output = Math.abs(live[axis==='yaw'?'rx':'ry']-32768)/32768*100;
+    ctx.beginPath();ctx.arc(x(input),y(output),4,0,Math.PI*2);
+    ctx.fillStyle='#ffcb77';ctx.fill();
+  }
+}
+
+canvas.addEventListener('pointerdown', event => {
+  if (!config || drag >= 0 || event.button !== 0) return;
+  const {box,left,top,width,height} = scaleForCanvas();
+  const x = event.clientX-box.left, y = event.clientY-box.top;
+  drag = points().findIndex((value,i) =>
+    Math.hypot(x-left-width*(i+1)/4, y-top-height*(1-value/100)) <= 25);
+  if (drag >= 0) canvas.setPointerCapture(event.pointerId);
+});
+canvas.addEventListener('pointermove', event => {
+  if (drag < 0 || !canvas.hasPointerCapture(event.pointerId)) return;
+  const {box,top,height} = scaleForCanvas();
+  setPoint(drag,100*(1-(event.clientY-box.top-top)/height));
+});
+canvas.addEventListener('lostpointercapture', () => {drag=-1;});
+window.addEventListener('resize', draw);
+
+for (const name of ['yaw','pitch']) {
+  byId(name+'Tab').onclick = () => {
+    axis=name;
+    byId('yawTab').setAttribute('aria-pressed',name==='yaw');
+    byId('pitchTab').setAttribute('aria-pressed',name==='pitch');
+    renderControls();
+  };
+}
+for (const [id, value] of [['linear',[25,50,75]],['soft',[14,36,64]]]) {
+  byId(id).onclick = () => {
+    if (!config) return;
+    config[axis+'Curve']=[...value];
+    renderControls();
+    markPreview();
+  };
+}
+for (const [id,index] of [['reverseYaw',2],['reversePitch',3]]) {
+  byId(id).onchange=() => {
+    if (!config) return;
+    config.values[index]=Number(byId(id).checked);
+    markPreview();
+  };
+}
+byId('enter').onclick=()=>request('enter').catch(showError);
+byId('recenter').onclick=()=>request('recenter').catch(showError);
+byId('save').onclick=async () => {
+  if (!config) return;
+  clearTimeout(timer);
+  timer = null;
+  dirty = false;
+  const saved = JSON.stringify(config);
+  try {
+    await request('save', config);
+    if (JSON.stringify(config) === saved) result.textContent='已保存到设备。';
+  } catch (error) {showError(error);}
+};
+
+async function poll() {
+  try {
+    const response=await fetch('/head/state', {cache:'no-store'});
+    if (!response.ok) throw new Error('读取设备失败');
+    live=await response.json();
+    if (!config) {
+      config={values:[...live.values],yawCurve:[...live.yawCurve],pitchCurve:[...live.pitchCurve]};
+      renderControls();
+    }
+    byId('connection').textContent = !live.full ? '请先在遥控器上连接使用完全模式的设备。' :
+      !live.active ? '头瞄未开启。' : !live.ready ? '正在校准，请保持遥控器静止。' :
+      live.paused ? '头瞄已暂停。' : live.connected ? '头瞄运行中 · 蓝牙已连接' : '头瞄运行中 · 等待蓝牙连接';
+    byId('recenter').disabled = !live.active || !live.ready;
+    byId('yawReading').textContent='Yaw '+live.yaw.toFixed(1)+'° · Rx '+live.rx;
+    byId('pitchReading').textContent='Pitch '+live.pitch.toFixed(1)+'° · Ry '+live.ry;
+    draw();
+  } catch (error) {
+    byId('connection').textContent='设备未连接，请检查遥控器热点。';
+  } finally {
+    setTimeout(poll,document.hidden?1200:225);
+  }
+}
+request('enter').catch(showError).finally(poll);
+</script>
+</body></html>

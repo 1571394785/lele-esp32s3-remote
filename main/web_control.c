@@ -8,6 +8,9 @@
 #include <sys/time.h>
 
 #include "custom_mode.h"
+#include "ble_hid.h"
+#include "cJSON.h"
+#include "head_tracking.h"
 #include "mode_manager.h"
 #include "firmware_update.h"
 #include "esp_check.h"
@@ -326,21 +329,13 @@ static esp_err_t root_get_handler(httpd_req_t *req)
     httpd_resp_sendstr_chunk(req,
         "<!doctype html><html><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
-        "<title>万能遥控器</title><style>"
-        "body{margin:0;background:#111;color:#eee;font-family:system-ui,-apple-system,sans-serif}"
-        "main{max-width:620px;margin:0 auto;padding:18px 18px 82px}h1{font-size:22px;margin:0 0 14px}"
-        "h2{font-size:17px;margin:22px 0 10px}.card{border:1px solid #333;border-radius:12px;padding:12px;margin:12px 0;background:#181818}"
+        "<title>万能遥控器</title><link rel='stylesheet' href='/portal.css'><style>"
         ".row{display:flex;align-items:center;gap:10px;margin:9px 0}.row label{width:72px;flex:none}"
         "input,select,textarea{box-sizing:border-box;flex:1;min-width:0;padding:11px;border-radius:8px;border:1px solid #444;background:#242424;color:#fff;font-size:15px}"
-        "textarea{min-height:72px;resize:vertical}.primary,.scan{border:0;border-radius:8px;background:#2e7dff;color:white;font-size:16px}"
-        ".primary{width:100%;padding:14px;margin-top:16px}.scan{width:auto;padding:11px 13px;margin:0}"
-        ".hint{color:#aaa;font-size:13px;line-height:1.5}.hidden{display:none}"
+        "textarea{min-height:72px;resize:vertical}.hidden{display:none}"
         ".mode-choice{display:flex;align-items:center;gap:10px;min-height:42px}"
         ".mode-choice input{flex:none;width:18px;height:18px;accent-color:#2e7dff}"
-        ".tab-page{display:none}.tab-page.active{display:block}.tabbar{position:fixed;left:0;right:0;bottom:0;display:flex;"
-        "gap:8px;padding:10px max(12px,env(safe-area-inset-left));background:#181818;border-top:1px solid #333;z-index:10}"
-        ".tabbar button{flex:1;padding:12px;border:0;border-radius:9px;background:#292929;color:#aaa;font-size:16px}"
-        ".tabbar button.active{background:#2e7dff;color:#fff}</style></head><body><main>"
+        ".tab-page{display:none}.tab-page.active{display:block}</style></head><body><main>"
         "<h1>自定义模式</h1><section id='tab_wifi' class='tab-page active'>"
         "<form method='post' action='/save_wifi'>"
         "<h2>联网设置</h2><div class='card'>");
@@ -454,15 +449,22 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         "<p class='hint'>使用已保存的 Wi-Fi，服务器需提供可直接下载的应用固件。</p>"
         "<button class='primary' type='button' onclick='serverFirmware()'>联网升级</button></div>"
         "<p id='ota_status' class='hint' role='status'></p></section>"
-        "</main><nav class='tabbar'><button id='nav_wifi' type='button' onclick=\"showTab('wifi')\">Wi-Fi 设置</button>"
-        "<button id='nav_buttons' type='button' onclick=\"showTab('buttons')\">按键设置</button>"
-        "<button id='nav_modes' type='button' onclick=\"showTab('modes')\">模式显示</button>"
-        "<button id='nav_update' type='button' onclick=\"showTab('update')\">更新</button></nav>"
+        "</main><nav class='tabbar' aria-label='网页控制'>"
+        "<a id='nav_wifi' data-tab='wifi' href='/?tab=wifi'>Wi-Fi 设置</a>"
+        "<a id='nav_buttons' data-tab='buttons' href='/?tab=buttons'>按键配置</a>"
+        "<a id='nav_modes' data-tab='modes' href='/?tab=modes'>模式显示</a>"
+        "<a id='nav_update' data-tab='update' href='/?tab=update'>更新</a>"
+        "<a href='/head'>头瞄</a></nav>"
         "<script>function toggleCard(s){const c=s.closest('.key-card'),h=s.value==='http';"
         "c.querySelector('.shortcut-fields').classList.toggle('hidden',h);"
         "c.querySelector('.http-fields').classList.toggle('hidden',!h)}"
-        "function showTab(n){const tabs=['wifi','buttons','modes','update'];if(!tabs.includes(n))n='wifi';tabs.forEach(x=>{document.getElementById('tab_'+x).classList.toggle('active',x===n);"
-        "document.getElementById('nav_'+x).classList.toggle('active',x===n)});history.replaceState(null,'','/?tab='+n)}"
+        "const tabLinks=[...document.querySelectorAll('.tabbar [data-tab]')];"
+        "function showTab(n){let current=tabLinks.find(a=>a.dataset.tab===n)||tabLinks[0];"
+        "for(const a of tabLinks){const selected=a===current;document.getElementById('tab_'+a.dataset.tab).classList.toggle('active',selected);"
+        "if(selected)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}"
+        "current.scrollIntoView({block:'nearest',inline:'nearest'});history.replaceState(null,'',current.getAttribute('href'))}"
+        "for(const a of tabLinks)a.addEventListener('click',e=>{if(e.button===0&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){"
+        "e.preventDefault();showTab(a.dataset.tab);}});"
         "document.querySelectorAll('[data-editable]').forEach(e=>{"
         "const edit=()=>{e.readOnly=false;};"
         "e.addEventListener('pointerdown',edit);e.addEventListener('click',edit);"
@@ -1245,6 +1247,105 @@ esp_err_t web_control_start_custom_http(button_key_t key)
     return ESP_OK;
 }
 
+
+extern const char portal_css_start[] asm("_binary_portal_css_start");
+extern const char portal_css_end[] asm("_binary_portal_css_end");
+
+static esp_err_t portal_css_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/css; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, portal_css_start, portal_css_end - portal_css_start - 1);
+}
+
+extern const char head_tracking_html_start[] asm("_binary_head_tracking_html_start");
+extern const char head_tracking_html_end[] asm("_binary_head_tracking_html_end");
+
+static atomic_uint s_head_web_actions;
+
+unsigned web_control_take_head_actions(void)
+{
+    return atomic_exchange(&s_head_web_actions, 0);
+}
+
+static esp_err_t head_page_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, head_tracking_html_start,
+                           head_tracking_html_end - head_tracking_html_start - 1);
+}
+
+static esp_err_t head_state_handler(httpd_req_t *req)
+{
+    head_tracking_config_t config = head_tracking_get_config();
+    head_tracking_view_t view = head_tracking_view();
+    const uint8_t *v = config.values;
+    const uint8_t *yaw = config.yaw_curve;
+    const uint8_t *pitch = config.pitch_curve;
+    char body[384];
+    snprintf(body, sizeof(body),
+             "{\"values\":[%u,%u,%u,%u,%u,%u],\"yawCurve\":[%u,%u,%u],\"pitchCurve\":[%u,%u,%u],"
+             "\"yaw\":%.2f,\"pitch\":%.2f,\"rx\":%u,\"ry\":%u,\"full\":%u,\"connected\":%u,"
+             "\"active\":%u,\"ready\":%u,\"paused\":%u}",
+             v[0], v[1], v[2], v[3], v[4], v[5], yaw[0], yaw[1], yaw[2], pitch[0], pitch[1], pitch[2],
+             view.yaw, view.pitch, view.rx, view.ry, ble_hid_is_full_mode(), ble_hid_is_connected(),
+             view.active, view.ready, view.paused);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, body);
+}
+
+static bool read_head_values(const cJSON *array, uint8_t *out, size_t count)
+{
+    if (!cJSON_IsArray(array) || cJSON_GetArraySize(array) != (int)count) return false;
+    for (size_t i = 0; i < count; ++i) {
+        const cJSON *item = cJSON_GetArrayItem(array, (int)i);
+        if (!cJSON_IsNumber(item) || item->valueint < 0 || item->valueint > UINT8_MAX ||
+            item->valuedouble != item->valueint) return false;
+        out[i] = (uint8_t)item->valueint;
+    }
+    return true;
+}
+
+static esp_err_t head_control_handler(httpd_req_t *req)
+{
+    char content_type[32];
+    if (httpd_req_get_hdr_value_str(req, "Content-Type", content_type, sizeof(content_type)) != ESP_OK ||
+        strcmp(content_type, "application/json") != 0 || req->content_len == 0 || req->content_len > 512) {
+        return ota_reply(req, "400 Bad Request", "请求格式错误");
+    }
+
+    char *body;
+    esp_err_t ret = receive_post_body(req, &body);
+    if (ret != ESP_OK) return ret;
+    cJSON *root = cJSON_ParseWithLengthOpts(body, req->content_len + 1, NULL, true);
+    free(body);
+
+    const char *op = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "op"));
+    ret = ESP_ERR_INVALID_ARG;
+    if (op != NULL && strcmp(op, "enter") == 0) {
+        atomic_fetch_or(&s_head_web_actions, WEB_HEAD_ENTER);
+        ret = ESP_OK;
+    } else if (op != NULL && strcmp(op, "recenter") == 0) {
+        atomic_fetch_or(&s_head_web_actions, WEB_HEAD_RECENTER);
+        ret = ESP_OK;
+    } else if (op != NULL && (strcmp(op, "preview") == 0 || strcmp(op, "save") == 0)) {
+        head_tracking_config_t config;
+        if (read_head_values(cJSON_GetObjectItemCaseSensitive(root, "values"), config.values, HEAD_SETTING_COUNT) &&
+            read_head_values(cJSON_GetObjectItemCaseSensitive(root, "yawCurve"), config.yaw_curve, HEAD_CURVE_POINTS) &&
+            read_head_values(cJSON_GetObjectItemCaseSensitive(root, "pitchCurve"), config.pitch_curve, HEAD_CURVE_POINTS)) {
+            ret = head_tracking_set_config(&config, strcmp(op, "save") == 0);
+        }
+    }
+    cJSON_Delete(root);
+
+    if (ret == ESP_ERR_INVALID_ARG) return ota_reply(req, "400 Bad Request", "参数超出范围或曲线不单调");
+    if (ret != ESP_OK) return ota_reply(req, "500 Internal Server Error", "无法保存到设备");
+    return httpd_resp_send(req, NULL, 0);
+}
+
+
 static esp_err_t web_control_start_sync(void)
 {
     if (s_wifi_started) {
@@ -1275,7 +1376,7 @@ static esp_err_t web_control_start_sync(void)
     httpd_config_t http_cfg = HTTPD_DEFAULT_CONFIG();
     http_cfg.uri_match_fn = httpd_uri_match_wildcard;
     http_cfg.stack_size = 8192;
-    http_cfg.max_uri_handlers = 12;
+    http_cfg.max_uri_handlers = 16;
     http_cfg.open_fn = portal_accept_ap_only;
     ESP_RETURN_ON_ERROR(httpd_start(&s_httpd, &http_cfg), TAG, "http start failed");
 
@@ -1303,6 +1404,15 @@ static esp_err_t web_control_start_sync(void)
     };
     for (size_t i = 0; i < sizeof(ota_handlers) / sizeof(ota_handlers[0]); i++) {
         httpd_register_uri_handler(s_httpd, &ota_handlers[i]);
+    }
+    const httpd_uri_t head_handlers[] = {
+        {.uri = "/portal.css", .method = HTTP_GET, .handler = portal_css_handler},
+        {.uri = "/head", .method = HTTP_GET, .handler = head_page_handler},
+        {.uri = "/head/state", .method = HTTP_GET, .handler = head_state_handler},
+        {.uri = "/head/control", .method = HTTP_POST, .handler = head_control_handler},
+    };
+    for (size_t i = 0; i < sizeof(head_handlers) / sizeof(head_handlers[0]); ++i) {
+        httpd_register_uri_handler(s_httpd, &head_handlers[i]);
     }
     httpd_register_uri_handler(s_httpd, &all);
 

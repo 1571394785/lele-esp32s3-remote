@@ -12,6 +12,8 @@ extern "C" {
 
 #define BLE_HID_DEVICE_SLOT_COUNT DEVICE_SLOT_COUNT
 #define BLE_HID_WHEEL_FEATURE_REPORT_ID 5
+#define BLE_HID_GAMEPAD_AXIS_CENTER 128
+#define BLE_HID_HEAD_AXIS_CENTER 32768
 
 typedef struct {
     bool valid;
@@ -46,13 +48,14 @@ esp_err_t ble_hid_keyboard_press(uint8_t modifier, uint8_t keycode);
 esp_err_t ble_hid_keyboard_release(void);
 esp_err_t ble_hid_send_consumer(uint16_t usage);
 esp_err_t ble_hid_send_gamepad(uint16_t buttons, uint8_t hat);
+esp_err_t ble_hid_send_head_axes(uint16_t rx, uint16_t ry);
 bool ble_hid_is_full_mode(void);
-esp_err_t ble_hid_toggle_hid_mode(void);
+bool ble_hid_device_slot_is_full_mode(uint8_t slot);
+esp_err_t ble_hid_toggle_device_slot_mode(uint8_t slot);
 esp_err_t ble_hid_disconnect(void);
 esp_err_t ble_hid_enable_connection(void);
 esp_err_t ble_hid_enter_pairing_mode(void);
 esp_err_t ble_hid_clear_pairing(void);
-esp_err_t ble_hid_select_device_slot(uint8_t slot);
 esp_err_t ble_hid_switch_device_slot(uint8_t slot);
 esp_err_t ble_hid_connect_selected_device(void);
 esp_err_t ble_hid_pair_selected_device(void);

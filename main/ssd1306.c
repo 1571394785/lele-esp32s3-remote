@@ -400,7 +400,7 @@ esp_err_t ssd1306_set_brightness(int percent)
     return ret;
 }
 
-static esp_err_t ssd1306_do_init(void)
+static esp_err_t ssd1306_do_init(bool preserve_frame)
 {
     i2c_master_bus_config_t bus_config = {
         .clk_source = I2C_CLK_SRC_DEFAULT,
@@ -443,13 +443,17 @@ static esp_err_t ssd1306_do_init(void)
         0xAF,       // Display on
     };
 
-    ESP_RETURN_ON_ERROR(ssd1306_cmds(init_cmds, sizeof(init_cmds)), TAG, "oled init commands failed");
+    // On a software restart, leave the old frame visible until the next flush.
+    size_t first_cmd = preserve_frame ? 1 : 0;
+    ESP_RETURN_ON_ERROR(ssd1306_cmds(init_cmds + first_cmd, sizeof(init_cmds) - first_cmd),
+                        TAG, "oled init commands failed");
+    if (preserve_frame) return ESP_OK;
     ESP_RETURN_ON_ERROR(ssd1306_clear(), TAG, "oled clear failed");
     ESP_RETURN_ON_ERROR(ssd1306_flush(), TAG, "oled flush failed");
     return ESP_OK;
 }
 
-esp_err_t ssd1306_init(void)
+esp_err_t ssd1306_init(bool preserve_frame)
 {
     // 最多重试 3 次，每次之间等待 200ms
     for (int attempt = 0; attempt < 3; attempt++) {
@@ -462,7 +466,7 @@ esp_err_t ssd1306_init(void)
         i2c_bus_recover();
         vTaskDelay(pdMS_TO_TICKS(50));
 
-        esp_err_t ret = ssd1306_do_init();
+        esp_err_t ret = ssd1306_do_init(preserve_frame);
         if (ret == ESP_OK) {
             ESP_LOGI(TAG, "OLED initialized: addr=0x%02X sda=%d scl=%d (attempt %d)",
                      OLED_I2C_ADDR, OLED_SDA_GPIO, OLED_SCL_GPIO, attempt + 1);

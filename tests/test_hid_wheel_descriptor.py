@@ -71,6 +71,7 @@ for name in ("HID_REPORT_MAP_COMPAT", "HID_REPORT_MAP_FULL"):
     assert sizes[(1, 0x80)] == 64
     assert sizes[(2, 0x80)] == 32
     assert sizes[(3, 0x80)] == 16
+    assert sizes.get((4, 0x80), 0) == (72 if name == "HID_REPORT_MAP_FULL" else 0)
     assert sizes[(5, 0xB0)] == 8
     assert wheel_scope is not None and wheel_scope == multiplier_scope
     assert len(cursor_scopes) == 2 and wheel_scope not in cursor_scopes

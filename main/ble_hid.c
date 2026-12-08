@@ -9,6 +9,7 @@
 #include <stdio.h>
 
 #include "battery_adc.h"
+#include "app_display.h"
 #include "air_mouse_scroll.h"
 #include "hid_peer_state.h"
 #include "ble_peer_identity.h"
@@ -53,6 +54,8 @@
 #define BLE_HID_DEVICE_NVS_NAMESPACE "bledev"
 #define BLE_HID_DEVICE_NVS_CURRENT "current"
 #define BLE_HID_DEVICE_NVS_FULL_MODE "fullmode"
+#define BLE_HID_DEVICE_NVS_SLOT_MODES "slotmodes"
+#define BLE_HID_PAIR_AFTER_RESTART 0x80
 #define BLE_HID_DEVICE_NVS_OWN_ADDR "randaddr"
 
 static const char *TAG = "ble_hid";
@@ -86,6 +89,8 @@ static TaskHandle_t s_battery_task;
 static TickType_t s_next_battery_notify_tick;
 static uint8_t s_last_battery_level;
 static bool s_full_hid_mode;
+static uint8_t s_slot_hid_modes;
+static bool s_pair_after_restart;
 static TickType_t s_mouse_retry_tick;
 static bool s_mouse_report_pending;
 static bool s_have_random_addr;
@@ -274,12 +279,18 @@ static const uint8_t HID_REPORT_MAP_FULL[] = {
     0x81, 0x03,       // Input (Const, Var, Abs)
     0x09, 0x30,       // Usage (X)
     0x09, 0x31,       // Usage (Y)
-    0x09, 0x33,       // Usage (Rx)
-    0x09, 0x34,       // Usage (Ry)
     0x15, 0x00,       // Logical Minimum (0)
     0x26, 0xFF, 0x00, // Logical Maximum (255)
     0x75, 0x08,       // Report Size (8)
-    0x95, 0x04,       // Report Count (4)
+    0x95, 0x02,       // Report Count (2)
+    0x81, 0x02,       // Input (Data, Var, Abs)
+    0x09, 0x33,       // Usage (Rx)
+    0x09, 0x34,       // Usage (Ry)
+    0x35, 0x00,       // Physical Minimum (default to logical)
+    0x45, 0x00,       // Physical Maximum (default to logical)
+    0x27, 0xFF, 0xFF, 0x00, 0x00, // Logical Maximum (65535)
+    0x75, 0x10,       // Report Size (16)
+    0x95, 0x02,       // Report Count (2)
     0x81, 0x02,       // Input (Data, Var, Abs)
     0xC0              // End Application Collection
 };
@@ -338,19 +349,27 @@ static char slot_key(uint8_t slot)
     return (char)('0' + slot);
 }
 
+static esp_err_t start_selected_slot(bool pairing);
+static esp_err_t save_slot_hid_modes(uint8_t modes);
+
 static void load_device_slots(void)
 {
     nvs_handle_t h;
     memset(s_device_slots, 0, sizeof(s_device_slots));
     s_selected_device_slot = 0;
+    s_pair_after_restart = false;
 
     if (nvs_open(BLE_HID_DEVICE_NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) {
         return;
     }
 
-    nvs_get_u8(h, BLE_HID_DEVICE_NVS_CURRENT, &s_selected_device_slot);
-    if (s_selected_device_slot >= BLE_HID_DEVICE_SLOT_COUNT) {
-        s_selected_device_slot = 0;
+    uint8_t selection = 0;
+    if (nvs_get_u8(h, BLE_HID_DEVICE_NVS_CURRENT, &selection) == ESP_OK) {
+        uint8_t slot = selection & ~BLE_HID_PAIR_AFTER_RESTART;
+        if (slot < BLE_HID_DEVICE_SLOT_COUNT) {
+            s_selected_device_slot = slot;
+            s_pair_after_restart = (selection & BLE_HID_PAIR_AFTER_RESTART) != 0;
+        }
     }
 
     for (uint8_t i = 0; i < BLE_HID_DEVICE_SLOT_COUNT; i++) {
@@ -365,20 +384,33 @@ static void load_device_slots(void)
     nvs_close(h);
 }
 
-static void load_hid_mode(void)
+static esp_err_t load_hid_mode(void)
 {
     nvs_handle_t h;
-    uint8_t full_mode = 0;
+    s_slot_hid_modes = 0;
+    bool migrate = false;
 
     if (nvs_open(BLE_HID_DEVICE_NVS_NAMESPACE, NVS_READONLY, &h) == ESP_OK) {
-        nvs_get_u8(h, BLE_HID_DEVICE_NVS_FULL_MODE, &full_mode);
+        if (nvs_get_u8(h, BLE_HID_DEVICE_NVS_SLOT_MODES, &s_slot_hid_modes) != ESP_OK) {
+            uint8_t legacy_full_mode = 0;
+            nvs_get_u8(h, BLE_HID_DEVICE_NVS_FULL_MODE, &legacy_full_mode);
+            if (legacy_full_mode) {
+                migrate = true;
+                s_slot_hid_modes = 1U << s_selected_device_slot;
+                for (uint8_t slot = 0; slot < BLE_HID_DEVICE_SLOT_COUNT; ++slot) {
+                    if (s_device_slots[slot].valid) s_slot_hid_modes |= 1U << slot;
+                }
+            }
+        }
         nvs_close(h);
     }
+    if (migrate) ESP_RETURN_ON_ERROR(save_slot_hid_modes(s_slot_hid_modes), TAG, "save migrated HID modes failed");
 
-    s_full_hid_mode = full_mode != 0;
+    s_full_hid_mode = ble_hid_device_slot_is_full_mode(s_selected_device_slot);
     s_hid_report_maps[0].data = s_full_hid_mode ? HID_REPORT_MAP_FULL : HID_REPORT_MAP_COMPAT;
     s_hid_report_maps[0].len = s_full_hid_mode ? sizeof(HID_REPORT_MAP_FULL) : sizeof(HID_REPORT_MAP_COMPAT);
     ESP_LOGI(TAG, "HID mode: %s", s_full_hid_mode ? "full" : "compatible");
+    return ESP_OK;
 }
 
 static void load_own_address(void)
@@ -397,12 +429,12 @@ static void load_own_address(void)
     }
 }
 
-static esp_err_t save_hid_mode(bool full_mode)
+static esp_err_t save_slot_hid_modes(uint8_t modes)
 {
     nvs_handle_t h;
     ESP_RETURN_ON_ERROR(nvs_open(BLE_HID_DEVICE_NVS_NAMESPACE, NVS_READWRITE, &h),
                         TAG, "open hid mode nvs failed");
-    esp_err_t ret = nvs_set_u8(h, BLE_HID_DEVICE_NVS_FULL_MODE, full_mode ? 1 : 0);
+    esp_err_t ret = nvs_set_u8(h, BLE_HID_DEVICE_NVS_SLOT_MODES, modes);
     if (ret == ESP_OK) {
         ret = nvs_commit(h);
     }
@@ -410,11 +442,12 @@ static esp_err_t save_hid_mode(bool full_mode)
     return ret;
 }
 
-static esp_err_t save_selected_slot(void)
+static esp_err_t save_selected_slot(uint8_t slot, bool pair_after_restart)
 {
     nvs_handle_t h;
     ESP_RETURN_ON_ERROR(nvs_open(BLE_HID_DEVICE_NVS_NAMESPACE, NVS_READWRITE, &h), TAG, "open slot selection failed");
-    esp_err_t ret = nvs_set_u8(h, BLE_HID_DEVICE_NVS_CURRENT, s_selected_device_slot);
+    uint8_t selection = slot | (pair_after_restart ? BLE_HID_PAIR_AFTER_RESTART : 0);
+    esp_err_t ret = nvs_set_u8(h, BLE_HID_DEVICE_NVS_CURRENT, selection);
     if (ret == ESP_OK) ret = nvs_commit(h);
     nvs_close(h);
     return ret;
@@ -888,7 +921,7 @@ esp_err_t ble_hid_init(void)
     ESP_RETURN_ON_ERROR(init_nvs(), TAG, "nvs init failed");
     ESP_RETURN_ON_ERROR(device_names_init(), TAG, "load device names failed");
     load_device_slots();
-    load_hid_mode();
+    ESP_RETURN_ON_ERROR(load_hid_mode(), TAG, "load HID mode failed");
     load_own_address();
     s_allow_auto_advertise = false;
     s_pairing_discoverable = false;
@@ -947,8 +980,16 @@ esp_err_t ble_hid_init(void)
         if (xTaskGetTickCount() - start > pdMS_TO_TICKS(3000)) return ESP_ERR_TIMEOUT;
         vTaskDelay(pdMS_TO_TICKS(10));
     }
-    if (s_device_slots[s_selected_device_slot].valid)
+    if (s_device_slots[s_selected_device_slot].valid) {
         ESP_RETURN_ON_ERROR(ble_hid_connect_selected_device(), TAG, "restore selected host failed");
+    } else if (s_pair_after_restart) {
+        ESP_RETURN_ON_ERROR(start_selected_slot(true), TAG, "restore pairing mode failed");
+    }
+    if (s_pair_after_restart) {
+        esp_err_t ret = save_selected_slot(s_selected_device_slot, false);
+        if (ret != ESP_OK) ESP_LOGW(TAG, "clear pending pairing failed: %s", esp_err_to_name(ret));
+        s_pair_after_restart = false;
+    }
 
     int battery_mv = 0;
     if (battery_adc_read_actual_mv(&battery_mv) == ESP_OK) {
@@ -1042,7 +1083,7 @@ esp_err_t ble_hid_send_consumer(uint16_t usage)
                                   report, sizeof(report));
 }
 
-esp_err_t ble_hid_send_gamepad(uint16_t buttons, uint8_t hat)
+static esp_err_t send_gamepad_report(uint16_t buttons, uint8_t hat, uint16_t rx, uint16_t ry)
 {
     if (!s_full_hid_mode || !s_connected || s_hid_dev == NULL) {
         return ESP_OK;
@@ -1052,19 +1093,32 @@ esp_err_t ble_hid_send_gamepad(uint16_t buttons, uint8_t hat)
         hat = 8;
     }
 
-    uint8_t report[7] = {
+    uint8_t report[9] = {
         (uint8_t)(buttons & 0xFF),
         (uint8_t)(buttons >> 8),
         (uint8_t)(hat & 0x0F),
-        0x80, // X neutral
-        0x80, // Y neutral
-        0x80, // Rx neutral
-        0x80, // Ry neutral
+        BLE_HID_GAMEPAD_AXIS_CENTER, // X
+        BLE_HID_GAMEPAD_AXIS_CENTER, // Y
+        (uint8_t)(rx & 0xFF),
+        (uint8_t)(rx >> 8),
+        (uint8_t)(ry & 0xFF),
+        (uint8_t)(ry >> 8),
     };
 
-    ESP_LOGI(TAG, "gamepad buttons=0x%04x hat=%u", buttons, hat);
     return esp_hidd_dev_input_set(s_hid_dev, BLE_HID_REPORT_MAP_INDEX, BLE_HID_GAMEPAD_REPORT_ID,
                                   report, sizeof(report));
+}
+
+esp_err_t ble_hid_send_gamepad(uint16_t buttons, uint8_t hat)
+{
+    ESP_LOGI(TAG, "gamepad buttons=0x%04x hat=%u", buttons, hat > 8 ? 8 : hat);
+    return send_gamepad_report(buttons, hat, BLE_HID_HEAD_AXIS_CENTER,
+                               BLE_HID_HEAD_AXIS_CENTER);
+}
+
+esp_err_t ble_hid_send_head_axes(uint16_t rx, uint16_t ry)
+{
+    return send_gamepad_report(0, 8, rx, ry);
 }
 
 bool ble_hid_is_full_mode(void)
@@ -1072,14 +1126,18 @@ bool ble_hid_is_full_mode(void)
     return s_full_hid_mode;
 }
 
-esp_err_t ble_hid_toggle_hid_mode(void)
+bool ble_hid_device_slot_is_full_mode(uint8_t slot)
 {
-    bool next_full_mode = !s_full_hid_mode;
-    ESP_LOGI(TAG, "switch HID mode to %s", next_full_mode ? "full" : "compatible");
-    ESP_RETURN_ON_ERROR(save_hid_mode(next_full_mode), TAG, "save hid mode failed");
-    ESP_RETURN_ON_ERROR(ble_hid_clear_pairing(), TAG, "clear pairing before mode switch failed");
-    vTaskDelay(pdMS_TO_TICKS(300));
-    esp_restart();
+    return slot < BLE_HID_DEVICE_SLOT_COUNT && (s_slot_hid_modes & (1U << slot)) != 0;
+}
+
+esp_err_t ble_hid_toggle_device_slot_mode(uint8_t slot)
+{
+    if (slot >= BLE_HID_DEVICE_SLOT_COUNT) return ESP_ERR_INVALID_ARG;
+    uint8_t modes = s_slot_hid_modes ^ (1U << slot);
+    ESP_RETURN_ON_ERROR(save_slot_hid_modes(modes), TAG, "save hid mode failed");
+    s_slot_hid_modes = modes;
+    if (slot == s_selected_device_slot) app_display_restart_device();
     return ESP_OK;
 }
 
@@ -1100,20 +1158,6 @@ esp_err_t ble_hid_disconnect(void)
 esp_err_t ble_hid_enable_connection(void)
 {
     return ble_hid_connect_selected_device();
-}
-
-esp_err_t ble_hid_select_device_slot(uint8_t slot)
-{
-    if (slot >= BLE_HID_DEVICE_SLOT_COUNT) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    uint8_t previous = s_selected_device_slot;
-    s_selected_device_slot = slot;
-    esp_err_t ret = save_selected_slot();
-    if (ret != ESP_OK) { s_selected_device_slot = previous; return ret; }
-    ESP_LOGI(TAG, "selected device slot %u", (unsigned)(slot + 1));
-    return ESP_OK;
 }
 
 uint8_t ble_hid_get_selected_device_slot(void)
@@ -1181,14 +1225,21 @@ esp_err_t ble_hid_switch_device_slot(uint8_t slot)
 {
     if (slot >= BLE_HID_DEVICE_SLOT_COUNT) return ESP_ERR_INVALID_ARG;
     if (slot == s_selected_device_slot && s_connected) return ESP_OK;
+    bool restart = ble_hid_device_slot_is_full_mode(slot) != s_full_hid_mode;
+    bool pairing = !s_device_slots[slot].valid;
     // Disconnect while the old slot is still selected; no late auth may bind
     // the old host into the newly selected slot.
     s_transition = true;
     esp_err_t ret = ble_hid_disconnect();
-    if (ret == ESP_OK) ret = ble_hid_select_device_slot(slot);
+    if (ret == ESP_OK) ret = save_selected_slot(slot, restart && pairing);
+    if (ret == ESP_OK) s_selected_device_slot = slot;
     s_transition = false;
     if (ret != ESP_OK) return ret;
-    return start_selected_slot(!s_device_slots[slot].valid);
+    if (restart) {
+        app_display_restart_device();
+        return ESP_OK;
+    }
+    return start_selected_slot(pairing);
 }
 
 esp_err_t ble_hid_enter_pairing_mode(void)
@@ -1236,7 +1287,7 @@ esp_err_t ble_hid_clear_pairing(void)
     ESP_RETURN_ON_ERROR(stop_advertising_now(), TAG, "stop before clear failed");
     memset(s_device_slots, 0, sizeof(s_device_slots));
     s_selected_device_slot = 0;
-    ESP_RETURN_ON_ERROR(save_selected_slot(), TAG, "save reset selection failed");
+    ESP_RETURN_ON_ERROR(save_selected_slot(s_selected_device_slot, false), TAG, "save reset selection failed");
     for (uint8_t i = 0; i < BLE_HID_DEVICE_SLOT_COUNT; i++) {
         ESP_RETURN_ON_ERROR(save_device_slot(i), TAG, "save reset slot failed");
     }

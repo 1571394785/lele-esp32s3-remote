@@ -1,13 +1,16 @@
 #include "web_control.h"
 #include "device_names.h"
 #include "app_display.h"
+#include "head_tracking.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include "battery_adc.h"
+#include "ble_hid.h"
 #include "bmi270.h"
 #include "esp_check.h"
+#include "esp_system.h"
 #include "gif_frames.h"
 #include "qrcode_v2.h"
 #include "ssd1306.h"
@@ -42,6 +45,21 @@ esp_err_t app_display_show_boot(void)
     ESP_RETURN_ON_ERROR(ssd1306_draw_text24(4, 4, "万能遥控器"), TAG, "draw boot title");
     ESP_RETURN_ON_ERROR(ssd1306_draw_text16(5, 4, "Powered By 乐乐"), TAG, "draw boot subtitle");
     return ssd1306_flush();
+}
+
+esp_err_t app_display_show_centered_status(const char *text)
+{
+    int col = (OLED_WIDTH - ssd1306_text16_width(text)) / 2;
+    ESP_RETURN_ON_ERROR(ssd1306_clear(), TAG, "clear device status");
+    ESP_RETURN_ON_ERROR(ssd1306_draw_text16(3, col, text), TAG, "draw device status");
+    return ssd1306_flush();
+}
+
+void app_display_restart_device(void)
+{
+    esp_err_t ret = app_display_show_centered_status("设备正在重启");
+    if (ret != ESP_OK) ESP_LOGW(TAG, "restart message failed: %s", esp_err_to_name(ret));
+    esp_restart();
 }
 
 static esp_err_t draw_marquee_rect(int x0, int y0, int w, int h, bool phase)
@@ -285,8 +303,18 @@ static esp_err_t draw_menu_view(const mode_view_t *view, const char *addr,
             snprintf(s_device_scroll_title, sizeof(s_device_scroll_title), "%s", view->title);
         }
         s_device_scroll_active = true;
-        ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(0, 0, OLED_WIDTH, view->title, s_device_scroll_step),
+        ESP_RETURN_ON_ERROR(ssd1306_draw_text16_marquee(0, 0, OLED_WIDTH - 16, view->title, s_device_scroll_step),
                             TAG, "draw scrolling title pixels");
+        bool full_mode = ble_hid_device_slot_is_full_mode(view->selected);
+        for (int dy = -4; dy <= 4; ++dy) {
+            for (int dx = -4; dx <= 4; ++dx) {
+                int distance_squared = dx * dx + dy * dy;
+                if (distance_squared <= 16 && (full_mode || distance_squared > 9)) {
+                    ESP_RETURN_ON_ERROR(ssd1306_draw_pixel(OLED_WIDTH - 8 + dx, 8 + dy, true),
+                                        TAG, "draw device HID mode");
+                }
+            }
+        }
     } else {
         ESP_RETURN_ON_ERROR(ssd1306_draw_text16(0, 0, view->title), TAG, "draw menu title");
     }
@@ -453,6 +481,22 @@ static esp_err_t draw_mode_view(const mode_view_t *view, bool connected)
     ESP_RETURN_ON_ERROR(ssd1306_draw_text16(0, 0, view->title), TAG, "draw mode title");
     ESP_RETURN_ON_ERROR(ssd1306_draw_battery_icon(0, 96, battery_pct), TAG, "draw battery icon");
     ESP_RETURN_ON_ERROR(ssd1306_draw_bluetooth_icon(0, 112, connected), TAG, "draw bluetooth icon");
+    if (view->is_head_tracking_mode) {
+        if (!ble_hid_is_full_mode()) {
+            ESP_RETURN_ON_ERROR(ssd1306_draw_text16(2, 0, "请启用完全模式"), TAG, "head HID mode");
+            return ssd1306_draw_text16(5, 0, "F1菜单 F4设置");
+        }
+        head_tracking_view_t head = head_tracking_view();
+        char text[24];
+        snprintf(text, sizeof(text), "Y%+6.1f Rx%5u /%2ud", head.yaw, head.rx, head.yaw_range_deg);
+        ESP_RETURN_ON_ERROR(ssd1306_draw_text(2, 0, text), TAG, "head yaw");
+        snprintf(text, sizeof(text), "P%+6.1f Ry%5u /%2ud", head.pitch, head.ry, head.pitch_range_deg);
+        ESP_RETURN_ON_ERROR(ssd1306_draw_text(3, 0, text), TAG, "head pitch");
+        const char *status = head.paused ? "暂停 F3恢复" :
+                             head.ready ? "F2回正 F3暂停" : "保持静止校准";
+        ESP_RETURN_ON_ERROR(ssd1306_draw_text16(4, 0, status), TAG, "head tracking status");
+        return ssd1306_draw_text16(6, 0, "F1菜单 F4设置");
+    }
     ESP_RETURN_ON_ERROR(ssd1306_draw_text16(2, 0, view->line1), TAG, "draw mode line1");
     ESP_RETURN_ON_ERROR(ssd1306_draw_text16(5, 0, view->line2), TAG, "draw mode line2");
     return ESP_OK;
