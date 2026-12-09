@@ -247,7 +247,8 @@ static bool update_wheel_mode(app_mouse_state_t *state, bool pressed, uint32_t n
     }
 
     state->wheel_key_down = pressed;
-    return state->wheel_locked || (pressed && long_press);
+    // The hold threshold only distinguishes a lock toggle from a temporary scroll.
+    return pressed || state->wheel_locked;
 }
 
 esp_err_t app_mouse_handle(app_mouse_state_t *state, uint16_t button_mask, uint32_t now_ms)
