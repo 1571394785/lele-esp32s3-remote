@@ -392,11 +392,23 @@ static esp_err_t draw_menu_view(const mode_view_t *view, const char *addr,
         const int symbol_size = QR_V2_SIZE * module_size;
         const int qr_x = OLED_WIDTH - symbol_size - 8;
         const int qr_y = top_color_band + (OLED_HEIGHT - top_color_band - symbol_size) / 2;
+        const int frame_margin = 3;
+        const int frame_size = symbol_size + 2 * frame_margin;
+        // Keep the frame in the lower OLED band and leave a light gap inside it.
+        ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x - frame_margin, qr_y - frame_margin,
+                                              frame_size, frame_size, true),
+                            TAG, "draw about qr frame");
+        ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x - 2, qr_y - 2,
+                                              symbol_size + 4, symbol_size + 4, false),
+                            TAG, "draw about qr frame outline");
+        ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x - 1, qr_y - 1,
+                                              symbol_size + 2, symbol_size + 2, true),
+                            TAG, "draw about qr background");
         for (int y = 0; y < QR_V2_SIZE; y++) {
             for (int x = 0; x < QR_V2_SIZE; x++) {
                 if (qr[y][x]) {
                     ESP_RETURN_ON_ERROR(ssd1306_fill_rect(qr_x + x * module_size, qr_y + y * module_size,
-                                                          module_size, module_size, true),
+                                                          module_size, module_size, false),
                                         TAG, "draw about qr module");
                 }
             }
