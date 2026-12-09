@@ -202,8 +202,8 @@ esp_err_t app_display_render_network_progress(const char *status, const char *de
 static esp_err_t draw_gamepad_mode_screen(void)
 {
     ESP_RETURN_ON_ERROR(ssd1306_draw_text16_ccw(6, 0, "手柄模式"), TAG, "draw gamepad title");
-    ESP_RETURN_ON_ERROR(ssd1306_draw_text16_ccw(48, 0, "十字ABXY"), TAG, "draw gamepad keys");
-    ESP_RETURN_ON_ERROR(ssd1306_draw_text16_ccw(88, 0, "BX三秒"), TAG, "draw gamepad menu hint");
+    ESP_RETURN_ON_ERROR(ssd1306_draw_text16_ccw(48, 0, "十字XBYA"), TAG, "draw gamepad keys");
+    ESP_RETURN_ON_ERROR(ssd1306_draw_text16_ccw(88, 0, "XB三秒"), TAG, "draw gamepad menu hint");
     return ESP_OK;
 }
 

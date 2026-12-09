@@ -7,10 +7,10 @@ static uint16_t gamepad_buttons_from_mask(uint16_t mask)
 {
     uint16_t buttons = 0;
 
-    if (mask & BUTTON_MASK_FUNC3) buttons |= 0x01; // A
-    if (mask & BUTTON_MASK_FUNC1) buttons |= 0x02; // B
-    if (mask & BUTTON_MASK_FUNC2) buttons |= 0x04; // X
-    if (mask & BUTTON_MASK_FUNC4) buttons |= 0x08; // Y
+    if (mask & BUTTON_MASK_FUNC4) buttons |= 0x01; // A
+    if (mask & BUTTON_MASK_FUNC2) buttons |= 0x02; // B
+    if (mask & BUTTON_MASK_FUNC1) buttons |= 0x04; // X
+    if (mask & BUTTON_MASK_FUNC3) buttons |= 0x08; // Y
     return buttons;
 }
 
