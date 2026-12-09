@@ -55,6 +55,10 @@ jobs:
             version="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA:0:7}"
           fi
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Install native AES test dependency
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libssl-dev
       - name: Compile, test, and package
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
