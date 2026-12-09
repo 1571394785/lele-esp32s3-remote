@@ -367,12 +367,21 @@ static esp_err_t draw_menu_view(const mode_view_t *view, const char *addr,
         }
     } else if (view->show_web_control) {
         ESP_RETURN_ON_ERROR(ssd1306_draw_text16(2, 0, "AP 自定义设置"), TAG, "draw web ap");
-        ESP_RETURN_ON_ERROR(ssd1306_draw_text(3, 0, ""), TAG, "draw web spacer");
         ESP_RETURN_ON_ERROR(ssd1306_draw_text(4, 0, "URL 192.168.4.1"), TAG, "draw web url");
         char ota_pin[24];
         snprintf(ota_pin, sizeof(ota_pin), "OTA PIN %06u", web_control_ota_pin());
         ESP_RETURN_ON_ERROR(ssd1306_draw_text(5, 0, ota_pin), TAG, "draw OTA PIN");
-        ESP_RETURN_ON_ERROR(ssd1306_draw_text(6, 0, "F2 Exit"), TAG, "draw web exit");
+        int exit_col = 0;
+        if (view->is_head_tracking_mode) {
+            for (int dy = -3; dy <= 3; ++dy) {
+                int width = 4 - (dy < 0 ? -dy : dy);
+                ESP_RETURN_ON_ERROR(ssd1306_fill_rect(2, 55 + dy, width, 1, true),
+                                    TAG, "draw web head test icon");
+            }
+            ESP_RETURN_ON_ERROR(ssd1306_draw_text16(6, 12, "正在测试"), TAG, "draw web head test status");
+            exit_col = 84;
+        }
+        ESP_RETURN_ON_ERROR(ssd1306_draw_text(6, exit_col, "F2 Exit"), TAG, "draw web exit");
     } else if (view->show_about) {
         static bool qr[QR_V2_SIZE][QR_V2_SIZE];
         ESP_RETURN_ON_ERROR(ssd1306_draw_text16(2, 0, "Powered"), TAG, "draw about powered");

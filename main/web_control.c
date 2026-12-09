@@ -328,7 +328,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_sendstr_chunk(req,
         "<!doctype html><html><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover'>"
         "<title>万能遥控器</title><link rel='stylesheet' href='/portal.css'><style>"
         ".row{display:flex;align-items:center;gap:10px;margin:9px 0}.row label{width:72px;flex:none}"
         "input,select,textarea{box-sizing:border-box;flex:1;min-width:0;padding:11px;border-radius:8px;border:1px solid #444;background:#242424;color:#fff;font-size:15px}"
@@ -1262,6 +1262,28 @@ extern const char head_tracking_html_start[] asm("_binary_head_tracking_html_sta
 extern const char head_tracking_html_end[] asm("_binary_head_tracking_html_end");
 
 static atomic_uint s_head_web_actions;
+static atomic_uint s_head_web_last_tick;
+
+static unsigned head_web_tick(void)
+{
+    // Zero marks a stopped session.
+    return (unsigned)xTaskGetTickCount() | 1u;
+}
+
+static bool head_web_test_recent(unsigned last_tick, unsigned now)
+{
+    return last_tick != 0 && now - last_tick < pdMS_TO_TICKS(3000);
+}
+
+bool web_control_head_test_requested(void)
+{
+    unsigned last_tick = atomic_load(&s_head_web_last_tick);
+    if (head_web_test_recent(last_tick, head_web_tick())) return true;
+    if (last_tick != 0) {
+        atomic_compare_exchange_strong(&s_head_web_last_tick, &last_tick, 0);
+    }
+    return false;
+}
 
 unsigned web_control_take_head_actions(void)
 {
@@ -1278,6 +1300,13 @@ static esp_err_t head_page_handler(httpd_req_t *req)
 
 static esp_err_t head_state_handler(httpd_req_t *req)
 {
+    unsigned last_tick = atomic_load(&s_head_web_last_tick);
+    unsigned now = head_web_tick();
+    if (head_web_test_recent(last_tick, now)) {
+        // A poll in flight must not revive a stopped test.
+        atomic_compare_exchange_strong(&s_head_web_last_tick, &last_tick, now);
+    }
+
     head_tracking_config_t config = head_tracking_get_config();
     head_tracking_view_t view = head_tracking_view();
     const uint8_t *v = config.values;
@@ -1325,7 +1354,11 @@ static esp_err_t head_control_handler(httpd_req_t *req)
     const char *op = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(root, "op"));
     ret = ESP_ERR_INVALID_ARG;
     if (op != NULL && strcmp(op, "enter") == 0) {
-        atomic_fetch_or(&s_head_web_actions, WEB_HEAD_ENTER);
+        atomic_store(&s_head_web_last_tick, head_web_tick());
+        ret = ESP_OK;
+    } else if (op != NULL && strcmp(op, "leave") == 0) {
+        atomic_store(&s_head_web_last_tick, 0);
+        atomic_store(&s_head_web_actions, 0);
         ret = ESP_OK;
     } else if (op != NULL && strcmp(op, "recenter") == 0) {
         atomic_fetch_or(&s_head_web_actions, WEB_HEAD_RECENTER);
@@ -1429,6 +1462,8 @@ static esp_err_t web_control_stop_sync(void)
         httpd_stop(s_httpd);
         s_httpd = NULL;
     }
+    atomic_store(&s_head_web_last_tick, 0);
+    atomic_store(&s_head_web_actions, 0);
 
     // Stop servicing new requests, then allow an accepted download to finish.
     while (atomic_load(&s_ota_state) == OTA_BUSY || atomic_load(&s_ota_state) == OTA_READY) {

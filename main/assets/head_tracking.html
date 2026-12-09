@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>头瞄调校</title>
 <link rel="stylesheet" href="/portal.css">
 <style>
@@ -68,12 +68,16 @@ const ctx = canvas.getContext('2d');
 const result = byId('result');
 let config, live, axis = 'yaw', drag = -1, timer, previewBusy = false, dirty = false;
 let path = Promise.resolve();
+let testing = false;
+let session = 0;
 const controls = [];
 const knots = [];
 
 function request(op, snapshot) {
   const body = JSON.stringify(snapshot ? {...snapshot, op} : {op});
+  const requestedSession = session;
   const run = path.catch(() => {}).then(async () => {
+    if (op !== 'save' && (!testing || requestedSession !== session)) return;
     const response = await fetch('/head/control', {
       method:'POST', headers:{'Content-Type':'application/json'}, body
     });
@@ -83,8 +87,35 @@ function request(op, snapshot) {
   return run;
 }
 
+function startTesting() {
+  if (testing || document.hidden) return;
+  testing = true;
+  ++session;
+  request('enter').catch(showError);
+}
+
+function stopTesting() {
+  if (!testing) return;
+  testing = false;
+  clearTimeout(timer);
+  timer = null;
+  dirty = false;
+  const leave = fetch('/head/control', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({op:'leave'}), keepalive:true
+  });
+  path = Promise.allSettled([path, leave]);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopTesting();
+  else startTesting();
+});
+window.addEventListener('pagehide', stopTesting);
+window.addEventListener('pageshow', startTesting);
+
 function schedulePreview() {
-  if (timer || previewBusy || !dirty) return;
+  if (!testing || timer || previewBusy || !dirty) return;
   timer = setTimeout(async () => {
     timer = null;
     dirty = false;
@@ -296,6 +327,7 @@ byId('save').onclick=async () => {
 
 async function poll() {
   try {
+    if (!testing) return;
     const response=await fetch('/head/state', {cache:'no-store'});
     if (!response.ok) throw new Error('读取设备失败');
     live=await response.json();
@@ -316,6 +348,7 @@ async function poll() {
     setTimeout(poll,document.hidden?1200:225);
   }
 }
-request('enter').catch(showError).finally(poll);
+startTesting();
+poll();
 </script>
 </body></html>

@@ -87,7 +87,7 @@ typedef struct {
 
 void mode_manager_init(void);
 bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, mode_action_t *action);
-void mode_manager_start_web_head_test(mode_view_t *view);
+bool mode_manager_set_web_head_test(mode_view_t *view, bool testing);
 void mode_manager_enter_menu(mode_view_t *view);
 bool mode_manager_uses_douyin_pc_controls(void);
 

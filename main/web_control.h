@@ -48,9 +48,9 @@ esp_err_t web_control_start(void);
 esp_err_t web_control_stop(void);
 bool web_control_is_running(void);
 enum {
-    WEB_HEAD_ENTER = 1,
-    WEB_HEAD_RECENTER = 2,
+    WEB_HEAD_RECENTER = 1,
 };
+bool web_control_head_test_requested(void);
 unsigned web_control_take_head_actions(void);
 unsigned web_control_ota_pin(void);
 esp_err_t web_control_start_custom_http(button_key_t key);

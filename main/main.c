@@ -239,11 +239,6 @@ void app_main(void)
             manager_changed = true;
         }
 
-        unsigned head_actions = web_control_take_head_actions();
-        if (head_actions & WEB_HEAD_ENTER) {
-            mode_manager_start_web_head_test(&view);
-        }
-
         if (gif_playing) {
             if ((button_mask & BUTTON_MASK_FUNC2) != 0) {
                 gif_playing = false;
@@ -350,6 +345,10 @@ void app_main(void)
         } else if (mouse.active) {
             ESP_ERROR_CHECK(app_mouse_leave(&mouse));
         }
+
+        unsigned head_actions = web_control_take_head_actions();
+        bool web_head_testing = web_control_head_test_requested() && ble_hid_is_full_mode();
+        if (mode_manager_set_web_head_test(&view, web_head_testing)) manager_changed = true;
 
         if ((head_actions & WEB_HEAD_RECENTER) && view.is_head_tracking_mode) {
             head_tracking_key(BUTTON_KEY_FUNC2);

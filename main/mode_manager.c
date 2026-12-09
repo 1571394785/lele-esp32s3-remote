@@ -650,14 +650,14 @@ void mode_manager_init(void)
     s_air_adjust_last_ms = 0;
 }
 
-void mode_manager_start_web_head_test(mode_view_t *view)
+bool mode_manager_set_web_head_test(mode_view_t *view, bool testing)
 {
-    if (s_screen != APP_SCREEN_MENU || s_menu_page != MENU_PAGE_WEB_CONTROL) return;
+    if (s_screen != APP_SCREEN_MENU || s_menu_page != MENU_PAGE_WEB_CONTROL ||
+        s_web_head_testing == testing) return false;
 
-    s_mode = APP_MODE_ETS2_HEAD;
-    s_temporary_mouse = false;
-    s_web_head_testing = true;
+    s_web_head_testing = testing;
     fill_view(view);
+    return true;
 }
 
 void mode_manager_enter_menu(mode_view_t *view)
@@ -1014,7 +1014,6 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
                 if (action != NULL) {
                     action->type = MODE_ACTION_WEB_STOP;
                 }
-                if (s_web_head_testing) s_screen = APP_SCREEN_MODE;
                 s_web_head_testing = false;
                 s_menu_page = MENU_PAGE_ROOT;
                 s_menu_sel = 0;
