@@ -568,14 +568,14 @@ static esp_err_t configure_slot_filter(bool pairing)
 {
     ESP_RETURN_ON_ERROR(wait_flag_clear(&s_privacy_busy), TAG, "previous privacy update timeout");
     ESP_RETURN_ON_ERROR(wait_flag_clear(&s_whitelist_busy), TAG, "previous filter update timeout");
-    // Resolve rotating peers only. Fixed-address hosts use the same direct
-    // controller whitelist as before multi-device support, without privacy
-    // procedures changing the controller's connection identity handling.
+    // Enable resolution for peers with a valid IRK; device privacy mode
+    // allows their stable identity address as well as resolved RPAs.
     esp_bd_addr_t identity = {0};
     uint8_t type = 0;
     bool private_peer = !pairing && selected_filter_identity(identity, &type);
-    bool resolve_peer = private_peer &&
-                        ((s_device_slots[s_selected_device_slot].addr[0] & 0xC0) == 0x40);
+    // A bonded identity address can belong to a host that later uses RPA.
+    // Never infer future address behavior from a previously saved MAC.
+    bool resolve_peer = private_peer;
     s_privacy_busy = true;
     esp_err_t ret = esp_ble_gap_config_local_privacy(resolve_peer);
     if (ret != ESP_OK) { s_privacy_busy = false; return ret; }

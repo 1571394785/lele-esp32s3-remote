@@ -230,6 +230,15 @@ int main(void){
  assert(!addr_is_allowed_for_security(wrong_rpa) && !addr_is_allowed_for_security(a));
  s_link_up=true;auth(rpa);assert(s_connected);
  assert(!memcmp(stored[2].addr,c,6));
+ // A slot storing the stable identity must still admit a future RPA.
+ memcpy(s_device_slots[2].addr,identity,6);
+ assert(ble_hid_disconnect()==0);
+ assert(ble_hid_connect_selected_device()==0);
+ assert(privacy_enabled && !memcmp(whitelist,identity,6));
+ assert(addr_is_allowed_for_security(rpa));
+ assert(!addr_is_allowed_for_security(wrong_rpa));
+ s_link_up=true;auth(rpa);assert(s_connected);
+ memcpy(s_device_slots[2].addr,c,6);
  // Re-pairing a host in another position requires a fresh key exchange.
  assert(ble_hid_switch_device_slot(0)==0);
  assert(ble_hid_enter_pairing_mode()==0);
