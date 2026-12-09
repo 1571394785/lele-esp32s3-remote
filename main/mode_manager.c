@@ -183,6 +183,9 @@ static button_key_t s_last_key;
 static uint8_t s_menu_sel;
 static const char *s_last_action;
 static bool s_pc_right_held;
+static bool s_pc_right_down;
+static bool s_pc_right_repeating;
+static uint32_t s_pc_right_last_ms;
 static app_mode_t s_temporary_return_mode;
 static bool s_temporary_mouse;
 static bool s_web_head_testing;
@@ -336,6 +339,42 @@ static mode_action_t make_action(app_mode_t mode, button_key_t key)
         break;
     }
     return a;
+}
+
+static bool handle_douyin_pc_right(button_key_t key, uint32_t now_ms, mode_action_t *action)
+{
+    const uint32_t hold_ms = 350;
+    const uint32_t repeat_ms = 200;
+
+    if (key == BUTTON_KEY_RIGHT) {
+        if (!s_pc_right_down) {
+            s_pc_right_down = true;
+            s_pc_right_repeating = false;
+            s_pc_right_last_ms = now_ms;
+        } else if (now_ms - s_pc_right_last_ms >= (s_pc_right_repeating ? repeat_ms : hold_ms)) {
+            s_pc_right_repeating = true;
+            s_pc_right_last_ms = now_ms;
+            action->value = 0x4F; // Keyboard Right Arrow
+            action->type = MODE_ACTION_KEYBOARD_KEY;
+            if (s_pc_right_held) {
+                // Release the locked key before sending the first discrete tap.
+                s_pc_right_held = false;
+                s_pc_right_last_ms -= repeat_ms;
+                action->type = MODE_ACTION_KEYBOARD_RELEASE;
+            }
+        }
+        return true;
+    }
+
+    if (!s_pc_right_down) return false;
+    s_pc_right_down = false;
+    if (key != BUTTON_KEY_NONE) return false;
+
+    if (!s_pc_right_repeating && now_ms - s_pc_right_last_ms < hold_ms) {
+        *action = make_action(APP_MODE_DOUYIN_PC, BUTTON_KEY_RIGHT);
+        s_last_action = s_pc_right_held ? "右键已锁定" : "右键已解除";
+    }
+    return true;
 }
 
 static void fill_view(mode_view_t *view)
@@ -645,6 +684,7 @@ void mode_manager_init(void)
     s_menu_sel = 0;
     s_last_action = "待机";
     s_pc_right_held = false;
+    s_pc_right_down = false;
     s_temporary_return_mode = APP_MODE_DOUYIN_PC;
     s_temporary_mouse = false;
     s_air_adjust_last_ms = 0;
@@ -1082,6 +1122,13 @@ bool mode_manager_update(button_key_t key, uint32_t now_ms, mode_view_t *view, m
     }
 
     /* ── Mode screen ── */
+    if (s_mode == APP_MODE_DOUYIN_PC && action != NULL &&
+        handle_douyin_pc_right(key, now_ms, action)) {
+        s_last_key = key;
+        fill_view(view);
+        return changed;
+    }
+
     if (s_mode == APP_MODE_MOUSE && s_temporary_mouse &&
         key == BUTTON_KEY_FUNC2 && key != s_last_key) {
         s_mode = s_temporary_return_mode;

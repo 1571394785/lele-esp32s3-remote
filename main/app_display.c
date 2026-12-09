@@ -519,7 +519,12 @@ static esp_err_t draw_mode_view(const mode_view_t *view, bool connected)
         return ssd1306_draw_text16(6, 0, "F1菜单 F4设置");
     }
     ESP_RETURN_ON_ERROR(ssd1306_draw_text16(2, 0, view->line1), TAG, "draw mode line1");
-    ESP_RETURN_ON_ERROR(ssd1306_draw_text16(5, 0, view->line2), TAG, "draw mode line2");
+    if (view->is_mouse_mode) {
+        const char *wheel_status = view->mouse_wheel_locked ? "滚轮已锁定" : "滚轮未锁定";
+        ESP_RETURN_ON_ERROR(ssd1306_draw_text16(4, 0, wheel_status), TAG, "draw wheel lock status");
+    }
+    ESP_RETURN_ON_ERROR(ssd1306_draw_text16(view->is_mouse_mode ? 6 : 5, 0, view->line2),
+                        TAG, "draw mode line2");
     return ESP_OK;
 }
 

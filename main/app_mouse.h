@@ -13,12 +13,15 @@ typedef struct {
     uint32_t direction_start_ms;
     uint32_t last_move_ms;
     uint32_t last_air_sample_ms;
+    uint32_t wheel_press_ms;
     int32_t air_x_accum;
     int32_t air_y_accum;
     air_mouse_frame_t air_frame;
     air_mouse_scroll_t air_scroll;
     air_mouse_scroll_tilt_t air_scroll_tilt;
     bool air_scroll_mode;
+    bool wheel_key_down;
+    bool wheel_locked;
     bool active;
     bool suppress_until_release;
 } app_mouse_state_t;

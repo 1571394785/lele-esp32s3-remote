@@ -41,6 +41,7 @@ typedef struct {
     bool blink_selected;       // blink current selected menu item
     bool is_head_tracking_mode;
     bool is_gamepad_mode;      // current mode is BLE gamepad
+    bool mouse_wheel_locked;   // scroll remains active after the wheel key is released
     bool is_mouse_mode;        // current mode is relative mouse
     bool is_temporary_mouse;   // return to previous mode with F2
     bool show_scrollbar;       // menu has more rows than visible area

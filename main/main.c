@@ -148,9 +148,12 @@ void app_main(void)
     uint32_t last_temp_alert_blink_ms = 0;
     custom_http_state_t last_custom_http_state = CUSTOM_HTTP_STATE_IDLE;
 
+    bool right_down = false;
     while (true) {
         ble_hid_poll();
+        bool right_was_down = right_down;
         uint16_t button_mask = buttons_poll_mask();
+        right_down = (button_mask & BUTTON_MASK_RIGHT) != 0;
         button_key_t key = buttons_first_key_from_mask(button_mask);
         uint32_t now_ms = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
         bool connected = ble_hid_is_connected();
@@ -317,6 +320,7 @@ void app_main(void)
             if (view.screen == APP_SCREEN_MODE &&
                 key == BUTTON_KEY_NONE &&
                 button_mask == 0 &&
+                !right_was_down &&
                 mode_manager_uses_douyin_pc_controls()) {
                 (void)gesture_to_key(now_ms, &key);
             }
@@ -329,14 +333,16 @@ void app_main(void)
             app_gamepad_reset_if_inactive(&gamepad, &view);
         }
 
+        bool wheel_was_locked = mouse.wheel_locked;
         if ((view.screen == APP_SCREEN_MODE && view.is_mouse_mode) || view.show_air_mouse_config) {
             if (!mouse.active) {
                 app_mouse_enter(&mouse, button_mask);
             }
             uint16_t mouse_mask = button_mask;
             // Temporary PC mouse: F1 shares the normal F2 wheel path; F2 still exits.
-            if (view.is_temporary_mouse && (mouse_mask & BUTTON_MASK_FUNC1) != 0) {
-                mouse_mask = (mouse_mask & ~BUTTON_MASK_FUNC1) | BUTTON_MASK_FUNC2;
+            if (view.is_temporary_mouse) {
+                mouse_mask &= ~(BUTTON_MASK_FUNC1 | BUTTON_MASK_FUNC2);
+                if (button_mask & BUTTON_MASK_FUNC1) mouse_mask |= BUTTON_MASK_FUNC2;
             }
             if (view.show_air_mouse_config) {
                 mouse_mask &= BUTTON_MASK_UP | BUTTON_MASK_DOWN | BUTTON_MASK_LEFT | BUTTON_MASK_RIGHT;
@@ -345,6 +351,9 @@ void app_main(void)
         } else if (mouse.active) {
             ESP_ERROR_CHECK(app_mouse_leave(&mouse));
         }
+
+        view.mouse_wheel_locked = mouse.wheel_locked;
+        if (wheel_was_locked != mouse.wheel_locked) manager_changed = true;
 
         unsigned head_actions = web_control_take_head_actions();
         bool web_head_testing = web_control_head_test_requested() && ble_hid_is_full_mode();

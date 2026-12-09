@@ -12,6 +12,7 @@
 #define MOUSE_SCROLL_MODIFIER_MASK BUTTON_MASK_FUNC2
 #define MOUSE_CONTROL_MASK   (MOUSE_DIRECTION_MASK | MOUSE_BUTTON_MASK | MOUSE_SCROLL_MODIFIER_MASK)
 #define MOUSE_REPORT_PERIOD_MS 10
+#define MOUSE_WHEEL_HOLD_MS 350
 #define AIR_MOUSE_GYRO_DEADZONE 180
 #define AIR_MOUSE_MAX_STEP 127
 #define AIR_MOUSE_BASE_DIVISOR 220
@@ -175,6 +176,7 @@ void app_mouse_state_init(app_mouse_state_t *state)
     if (state == NULL) return;
 
     state->last_control_mask = UINT16_MAX;
+    state->wheel_press_ms = 0;
     state->direction_mask = 0;
     state->direction_start_ms = 0;
     state->last_move_ms = 0;
@@ -185,6 +187,8 @@ void app_mouse_state_init(app_mouse_state_t *state)
     air_mouse_scroll_reset(&state->air_scroll);
     state->air_scroll_tilt = (air_mouse_scroll_tilt_t){0};
     state->air_scroll_mode = false;
+    state->wheel_key_down = false;
+    state->wheel_locked = false;
     state->active = false;
     state->suppress_until_release = false;
 }
@@ -204,6 +208,8 @@ void app_mouse_enter(app_mouse_state_t *state, uint16_t initial_mask)
     air_mouse_scroll_reset(&state->air_scroll);
     state->air_scroll_tilt = (air_mouse_scroll_tilt_t){0};
     state->air_scroll_mode = false;
+    state->wheel_key_down = false;
+    state->wheel_locked = false;
     state->active = true;
     state->suppress_until_release = initial_mask != 0;
 }
@@ -222,7 +228,26 @@ esp_err_t app_mouse_leave(app_mouse_state_t *state)
     air_mouse_scroll_reset(&state->air_scroll);
     state->air_scroll_tilt = (air_mouse_scroll_tilt_t){0};
     state->air_scroll_mode = false;
+    state->wheel_key_down = false;
+    state->wheel_locked = false;
     return ble_hid_send_mouse_report(0, 0, 0, 0);
+}
+
+static bool update_wheel_mode(app_mouse_state_t *state, bool pressed, uint32_t now_ms)
+{
+    if (pressed && !state->wheel_key_down) {
+        state->wheel_press_ms = now_ms;
+    }
+
+    bool long_press = now_ms - state->wheel_press_ms >= MOUSE_WHEEL_HOLD_MS;
+    if (state->wheel_key_down && !pressed) {
+        state->wheel_locked = !long_press && !state->wheel_locked;
+    } else if (pressed && long_press) {
+        state->wheel_locked = false;
+    }
+
+    state->wheel_key_down = pressed;
+    return state->wheel_locked || (pressed && long_press);
 }
 
 esp_err_t app_mouse_handle(app_mouse_state_t *state, uint16_t button_mask, uint32_t now_ms)
@@ -238,7 +263,8 @@ esp_err_t app_mouse_handle(app_mouse_state_t *state, uint16_t button_mask, uint3
         return ESP_OK;
     }
 
-    bool scroll_mode = (control_mask & MOUSE_SCROLL_MODIFIER_MASK) != 0;
+    bool scroll_mode = update_wheel_mode(state, (control_mask & MOUSE_SCROLL_MODIFIER_MASK) != 0,
+                                         now_ms);
     uint16_t directions = scroll_mode ? 0 : (control_mask & MOUSE_DIRECTION_MASK);
     if (scroll_mode != state->air_scroll_mode) {
         state->air_x_accum = 0;
